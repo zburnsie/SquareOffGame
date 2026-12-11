@@ -351,6 +351,16 @@ textarea{font-family:var(--body)}
 .r-card{box-shadow:5px 5px 0 #000; border-width:2px}
 .r-head .logo{font-size:.85rem}
 @media (prefers-reduced-motion:reduce){ body{animation:none} .cell.chal{animation:none} }
+.clue.audio{flex:1; min-height:0; width:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:22px}
+.sound-ico{display:flex; align-items:center; gap:10px; height:min(34vh, 260px)}
+.sound-ico i{display:block; width:clamp(14px, 2.2vw, 30px); height:30%; background:var(--gold); box-shadow:4px 4px 0 #000; animation:eq 1.1s steps(4) infinite}
+.sound-ico i:nth-child(2){animation-delay:-.2s; background:var(--cyan)} .sound-ico i:nth-child(3){animation-delay:-.5s; background:var(--pink)}
+.sound-ico i:nth-child(4){animation-delay:-.8s} .sound-ico i:nth-child(5){animation-delay:-.3s; background:var(--cyan)}
+.sound-ico i:nth-child(6){animation-delay:-.65s; background:var(--pink)} .sound-ico i:nth-child(7){animation-delay:-.1s}
+@keyframes eq{0%{height:25%} 25%{height:90%} 50%{height:45%} 75%{height:70%} 100%{height:25%}}
+.sound-hint{color:var(--muted); font-size:1.2rem}
+.clue.audio.passing{opacity:.35}
+@media (prefers-reduced-motion:reduce){ .sound-ico i{animation:none; height:60%} }
 .prow{grid-template-columns:30px minmax(0,1fr) minmax(0,1fr) 34px}
 .seat{height:34px; display:grid; place-items:center; font-family:var(--display); font-size:.6rem; color:#fff; text-shadow:1px 1px 0 #000}
 .prow.up .pcat{outline:3px solid var(--gold); outline-offset:1px}
@@ -1413,7 +1423,7 @@ function loadPB(id){
 }
 function pbUrl(q){ const [, id, i] = q.split(':'); if (!PB[id]){ loadPB(id); return null; } return PB[id][+i]; }
 fetch('photos/index.json').then(r => r.json()).then(async list => {
-  PHOTO_CATS = list.map(c => ({id:c.id, name:c.name, style:'photo', prompt:c.prompt, items:c.answers.map((a, i) => [`pb:${c.id}:${i}`, a])}));
+  PHOTO_CATS = list.map(c => ({id:c.id, name:c.name, style:c.kind === 'audio' ? 'audio' : 'photo', prompt:c.prompt, items:c.answers.map((a, i) => [`pb:${c.id}:${i}`, a])}));
   if (document.querySelector('.setup')) renderSetup();
   if (document.querySelector('#board')) paintBoard();
   for (const c of list) await loadPB(c.id);
@@ -1449,7 +1459,7 @@ const sfx = {
 
 /* ================= Duel music: original chiptune, generated live ================= */
 const music = (() => {
-  let timer = null, next = 0, step = 0, bus = null, playing = false, intense = false, noiseBuf = null;
+  let timer = null, next = 0, step = 0, bus = null, playing = false, intense = false, noiseBuf = null, ducked = false;
   let on = store.get('sq_music') ?? true;
   const N = n => 440 * Math.pow(2, (n - 69) / 12);
   const ROOTS = [45, 43, 41, 40];                       // A minor: Am, G, F, E
@@ -1491,12 +1501,13 @@ const music = (() => {
   return {
     get on(){ return on; },
     set intense(v){ intense = !!v; },
+    duck(v){ ducked = !!v; try { if (bus && playing) bus.gain.setTargetAtTime(v ? 0.025 : 0.22, ac.currentTime, 0.08); } catch {} },
     start(){
       if (!on || !soundOn || playing) return;
       try {
         ac = ac || new (window.AudioContext || window.webkitAudioContext)();
         if (ac.state === 'suspended') ac.resume();
-        bus = ac.createGain(); bus.gain.value = 0.22; bus.connect(ac.destination);
+        bus = ac.createGain(); bus.gain.value = ducked ? 0.025 : 0.22; bus.connect(ac.destination);
       } catch { return; }
       playing = true; step = 0; intense = false; next = ac.currentTime + 0.05;
       timer = setInterval(schedule, 25); schedule();
@@ -1560,7 +1571,7 @@ function openCatPicker(i){
     const n = (c.items || []).length, t = owner[c.id], on = c.id === row.cat;
     return `<button type="button" class="cp-tile${on ? ' on' : ''}" data-cat="${esc(c.id)}" data-name="${esc(c.name.toLowerCase())}" style="--c:${COLORS[k % COLORS.length]}"${t ? ' disabled' : ''}>
       <span class="cp-name">${esc(c.name)}</span>
-      <span class="cp-sub">${t ? `Taken by ${esc(t)}` : on ? 'Current pick' : c.style === 'photo' ? `${n} photos` : n ? `${n} clues` : ''}</span></button>`;
+      <span class="cp-sub">${t ? `Taken by ${esc(t)}` : on ? 'Current pick' : c.style === 'photo' ? `${n} photos` : c.style === 'audio' ? `${n} clips` : n ? `${n} clues` : ''}</span></button>`;
   };
   let k = 0;
   m.innerHTML = `<div class="cp-card">
@@ -2071,6 +2082,17 @@ function nextFromDeck(catId, n){
   store.set('sq_decks', decks);
   return i;
 }
+/* ================= Sound clues ================= */
+// One player for sound categories. The duel music ducks while a clip plays so the clip is easy to hear.
+const clip = new Audio(); clip.preload = 'auto';
+clip.addEventListener('ended', () => music.duck(false));
+clip.addEventListener('pause', () => { if (clip.paused) music.duck(false); });
+function playClip(url){
+  try { clip.pause(); if (url) clip.src = url; clip.currentTime = 0; music.duck(true); clip.play().catch(() => music.duck(false)); } catch {}
+}
+function stopClip(){ try { if (!clip.paused) clip.pause(); } catch {} }
+function replayClip(){ if (D && D.phase === 'run' && D.clue && cat(D.cat).style === 'audio') playClip(pbUrl(String(D.clue.q))); }
+
 function drawClue(catId){
   if (D) D.seq = (D.seq || 0) + 1;
   const c = cat(catId);
@@ -2100,7 +2122,7 @@ function renderDuel(){
     <div class="duel-head"><span class="eyebrow">Duel category</span><h1 class="duel-cat">${esc(c.name)}</h1></div>
     <div class="arena">
       ${panel(a, 'Challenger', 'A')}
-      <div class="stage${['photo', 'state', 'world'].includes(c.style) ? ' has-photo' : ''}">
+      <div class="stage${['photo', 'state', 'world', 'audio'].includes(c.style) ? ' has-photo' : ''}">
         <div class="turn" id="turn"></div>
         <div class="prompt" id="prompt"></div>
         <div class="clue ${c.style || 'text'}" id="clue"></div>
@@ -2113,6 +2135,7 @@ function renderDuel(){
       <button class="btn good big" id="bOk">Correct <kbd>Space</kbd></button>
       <button class="btn warn big" id="bPass">Pass (-${S.pass}s) <kbd>P</kbd></button>
       <button class="btn ghost" id="bSkip">Skip bad clue <kbd>S</kbd></button>
+      ${c.style === 'audio' ? '<button class="btn ghost" id="bReplay">Play again <kbd>R</kbd></button>' : ''}
       <button class="btn ghost" id="bAns">Show answer to host <kbd>A</kbd></button>
       <button class="btn ghost" id="bPause">Pause <kbd>Esc</kbd></button>
     </div>
@@ -2120,6 +2143,7 @@ function renderDuel(){
   </div>`;
   $('#bOk').onclick = correct; $('#bPass').onclick = pass; $('#bSkip').onclick = skip;
   $('#bAns').onclick = toggleAns; $('#bPause').onclick = togglePause;
+  const rp = $('#bReplay'); if (rp) rp.onclick = replayClip;
   paintDuel(); updateClocks();
 }
 
@@ -2152,11 +2176,19 @@ function paintDuel(){
   } else if (live && D.clue && cs === 'state' && SH[D.clue.q]){
     if (clue.dataset.q !== D.clue.q){ const st = SH[D.clue.q]; clue.innerHTML = `<svg viewBox="${st.vb}" aria-hidden="true"><path d="${st.d}" fill-rule="evenodd"/></svg>${noLabel ? '' : `<div class="state-name">${esc(D.clue.q)}</div>`}`; }
     clue.dataset.q = D.clue.q;
+  } else if (live && D.clue && cs === 'audio'){
+    const u = pbUrl(String(D.clue.q));
+    if (clue.dataset.q !== D.clue.q){
+      clue.innerHTML = u ? `<div class="sound-ico" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="sound-hint">Listen… <kbd>R</kbd> plays it again</div>` : '<div class="missing-ph">Loading sounds…</div>';
+      clue.dataset.q = u ? D.clue.q : '';
+      if (u && D.phase === 'run') playClip(u);
+    }
   } else if (live && D.clue && cs === 'photo'){
     const qq = String(D.clue.q), bank = qq.startsWith('pb:'), u = bank ? pbUrl(qq) : imgs[qq.slice(4)];
     if (clue.dataset.q !== D.clue.q) clue.innerHTML = u ? `<img src="${u}" alt="">` : `<div class="missing-ph">${bank ? 'Loading photos…' : 'Photo missing. Press Skip.'}</div>`;
     clue.dataset.q = u ? D.clue.q : '';
   } else { clue.textContent = live && D.clue ? D.clue.q : ''; clue.dataset.q = ''; }
+  if (!(live && cs === 'audio')) stopClip();
   clue.classList.toggle('passing', D.phase === 'pass');
   const rv = $('#reveal');
   if (D.phase === 'pass'){ rv.className = 'reveal'; rv.textContent = D.clue.a || '(no answer)'; }
@@ -2244,17 +2276,17 @@ function skip(){
 function toggleAns(){ if (!D) return; D.showAns = !D.showAns; paintDuel(); }
 function togglePause(){
   if (!D) return;
-  if (D.phase === 'run' || D.phase === 'pass'){ D.prev = D.phase; D.pausedAt = performance.now(); D.phase = 'paused'; music.stop(); }
-  else if (D.phase === 'paused'){ D.phase = D.prev; if (D.prev === 'pass') D.passUntil += performance.now() - D.pausedAt; music.start(); }
+  if (D.phase === 'run' || D.phase === 'pass'){ D.prev = D.phase; D.pausedAt = performance.now(); D.phase = 'paused'; music.stop(); stopClip(); }
+  else if (D.phase === 'paused'){ D.phase = D.prev; if (D.prev === 'pass') D.passUntil += performance.now() - D.pausedAt; music.start(); if (cat(D.cat).style === 'audio'){ const c = $('#clue'); if (c) c.dataset.q = ''; } }
   else return;
   paintDuel(); updateClocks();
 }
 function endDuel(winner){
-  music.stop();
+  music.stop(); stopClip();
   D.winner = winner; D.phase = 'done'; D.active = null;
   sfx.buzz(); saveGame(); paintDuel(); updateClocks();
 }
-function cancelDuel(){ music.stop(); D = null; S.phase = 'board'; saveGame(); render(); }
+function cancelDuel(){ music.stop(); stopClip(); D = null; S.phase = 'board'; saveGame(); render(); }
 
 function finishDuel(){
   if (!D || D.phase !== 'done') return;
@@ -2302,6 +2334,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'a'){ toggleAns(); }
   else if (k === 'escape'){ togglePause(); }
   else if (k === 'm'){ music.toggle(); }
+  else if (k === 'r'){ replayClip(); }
 });
 
 /* ================= Champion ================= */
@@ -2357,6 +2390,7 @@ function clueForRemote(){
   const c = cat(D.cat), q = String(D.clue.q); let k = c.style || 'text';
   if (k === 'photo'){ if (q.startsWith('pb:')) k = 'pb'; else return {k:'img', q:imgs[q.slice(4)] || '', a:D.clue.a, p:D.clue.p}; }
   if (k === 'auto') k = /[A-Za-z0-9]/.test(q) ? 'text' : 'emoji';
+  if (k === 'audio') return {k, q:'', a:D.clue.a, p:D.clue.p};
   return {k, q, a:D.clue.a, p:D.clue.p};
 }
 function viewModel(){
@@ -2402,6 +2436,7 @@ function handleCmd(m){
     else if (c === 'pass') pass();
     else if (c === 'skip') skip();
     else if (c === 'pause') togglePause();
+    else if (c === 'replay') replayClip();
     else if (c === 'first' && D.phase === 'pick' && (m.arg === D.a || m.arg === D.b)) countdown(m.arg);
     else if (c === 'win' && D.phase === 'paused' && (m.arg === D.a || m.arg === D.b)) endDuel(m.arg);
     else if (c === 'cancelDuel' && (D.phase === 'pick' || D.phase === 'paused')) cancelDuel();
@@ -2647,6 +2682,7 @@ function bootRemote(code){
     if (!c) return '';
     if (c.k === 'pb'){ const u = pbUrl(c.q); return u ? `<img src="${u}" alt="">` : '<div class="r-txt" style="font-size:1rem">Loading photo…</div>'; }
     if (c.k === 'img') return c.q ? `<img src="${c.q}" alt="">` : '';
+    if (c.k === 'audio') return '<div class="r-txt" style="font-size:2.6rem">🔊</div>';
     if (c.k === 'world') return worldSVG(c.q) || '<div class="r-txt" style="font-size:1rem">Loading map…</div>';
     if (c.k === 'state'){ const st = SHAPES.states[c.q]; return st ? `<svg viewBox="${st.vb}" aria-hidden="true"><path d="${st.d}" fill-rule="evenodd"/></svg>` : `<div class="r-txt">${esc(c.q)}</div>`; }
     return `<div class="r-txt ${c.k}">${esc(c.q)}</div>`;
@@ -2718,6 +2754,7 @@ function bootRemote(code){
           <button class="r-btn good" data-cmd="correct">Correct</button>
           <button class="r-btn warn" data-cmd="pass">Pass (-${d.pass}s)</button>
           <button class="r-btn" data-cmd="skip">Skip clue</button>
+          ${c.k === 'audio' ? '<button class="r-btn" data-cmd="replay">Play sound again</button>' : ''}
           <button class="r-btn" data-cmd="pause">Pause</button>
         </div>`;
     }

@@ -23,6 +23,8 @@ On the board screen, press **Phone remote** and scan the QR code with the host's
 
 Clicking **Start the game** switches to full screen (turn this off in setup). **F** toggles full screen at any time. Everything scales up for a TV: pick Normal, Big, Bigger or Huge under Screen size in setup (it applies right away on every screen), or press **+** / **-** at any time. While a phone remote is connected, the host buttons are hidden from the TV. Leaving full screen during a duel pauses it.
 
-Keyboard controls on the TV during a duel: **Space** correct, **P** pass, **S** skip clue, **A** show answer to host, **M** music on/off, **Esc** pause.
+Keyboard controls on the TV during a duel: **Space** correct, **P** pass, **S** skip clue, **A** show answer to host, **R** play a sound clue again, **M** music on/off, **Esc** pause.
+
+Sound categories (like Name That Language) play a short clip when each clue comes up. The duel music turns down while the clip plays, and the phone remote has a Play sound again button. Sound packs live in `photos/` next to the photo packs, marked `"kind":"audio"` in `photos/index.json`.
 
 Duel music is an original chiptune loop generated live with the Web Audio API (no audio files). It speeds up when the player on the clock drops under 10 seconds.
