@@ -1437,10 +1437,47 @@ const saveCustom = () => store.set('sq_custom', custom);
 
 /* ================= Sound ================= */
 let soundOn = store.get('sq_sound') ?? true, ac = null;
+// One shared audio engine for beeps, music and sound clues. Browsers only let a page start sound after
+// someone clicks or presses a key on it, and switching the output (AirPlay, Bluetooth, HDMI) can pause it,
+// so it is woken on every click and key press on the TV and whenever it reports that it stopped.
+function getAc(){
+  try {
+    if (!ac || ac.state === 'closed'){
+      ac = new (window.AudioContext || window.webkitAudioContext)();
+      ac.onstatechange = () => { soundNotice(); if (ac.state !== 'running' && ac.state !== 'closed') ac.resume().catch(() => {}); };
+    }
+    if (ac.state !== 'running') ac.resume().catch(() => {});
+  } catch { return null; }
+  return ac;
+}
+function unlockAudio(){
+  const a = getAc(); if (!a) return;
+  try { const b = a.createBuffer(1, 1, 22050), s = a.createBufferSource(); s.buffer = b; s.connect(a.destination); s.start(0); } catch {}
+  soundNotice();
+}
+if (!new URLSearchParams(location.search).get('remote')){
+  ['pointerdown', 'keydown', 'touchend'].forEach(ev => document.addEventListener(ev, unlockAudio, true));
+  try { navigator.mediaDevices && navigator.mediaDevices.addEventListener('devicechange', () => setTimeout(() => { getAc(); soundNotice(); }, 300)); } catch {}
+}
+// If the browser has paused sound (for example right after switching to AirPlay), say so on the TV:
+// one click or key press on the laptop turns it back on. Taps on the phone can't do this.
+function soundNotice(){
+  let n = document.getElementById('soundNote');
+  const stuck = soundOn && ac && ac.state !== 'running' && ac.state !== 'closed' && typeof S !== 'undefined' && S && S.phase !== 'setup';
+  if (!stuck){ if (n) n.remove(); return; }
+  if (!n){
+    n = document.createElement('button'); n.id = 'soundNote'; n.type = 'button';
+    n.textContent = '🔇 Sound is paused. Click here or press any key on this computer to turn it back on.';
+    n.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9999;padding:12px 18px;border-radius:3px;border:0;background:#f5c542;color:#111;font:600 1rem system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 20px rgba(0,0,0,.4)';
+    n.onclick = unlockAudio;
+    document.body.appendChild(n);
+  }
+}
+setInterval(soundNotice, 2000);
 function tone(f, d, type = 'sine', vol = .15, delay = 0){
   if (!soundOn) return;
   try {
-    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    if (!getAc()) return;
     const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
     o.type = type; o.frequency.setValueAtTime(f, t);
     g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + d);
@@ -1505,8 +1542,7 @@ const music = (() => {
     start(){
       if (!on || !soundOn || playing) return;
       try {
-        ac = ac || new (window.AudioContext || window.webkitAudioContext)();
-        if (ac.state === 'suspended') ac.resume();
+        if (!getAc()) return;
         bus = ac.createGain(); bus.gain.value = ducked ? 0.025 : 0.22; bus.connect(ac.destination);
       } catch { return; }
       playing = true; step = 0; intense = false; next = ac.currentTime + 0.05;
@@ -2083,18 +2119,58 @@ function nextFromDeck(catId, n){
   return i;
 }
 /* ================= Sound clues ================= */
-// One player for sound categories. The duel music ducks while a clip plays so the clip is easy to hear.
-const clip = new Audio(); clip.preload = 'auto';
-clip.addEventListener('ended', () => music.duck(false));
-clip.addEventListener('pause', () => { if (clip.paused) music.duck(false); });
-function playClip(url){
-  try { clip.pause(); if (url) clip.src = url; clip.currentTime = 0; music.duck(true); clip.play().catch(() => music.duck(false)); } catch {}
+// Clips play through the same audio engine as the music, so once a click on the TV has turned sound on,
+// clips started from the phone remote play too (and follow the output to AirPlay). Clips are decoded once
+// and kept, and the next clue's clip is decoded ahead of time. The music ducks while a clip plays.
+const clipBufs = new Map();
+let clipSrc = null, clipToken = 0, clipPending = false;
+function clipBuffer(url){
+  if (!url) return Promise.reject(new Error('no clip'));
+  if (clipBufs.has(url)) return clipBufs.get(url);
+  const a = getAc(); if (!a) return Promise.reject(new Error('no audio'));
+  const p = fetch(url).then(r => r.arrayBuffer()).then(b => new Promise((res, rej) => a.decodeAudioData(b, res, rej)));
+  clipBufs.set(url, p); p.catch(() => clipBufs.delete(url));
+  if (clipBufs.size > 40) clipBufs.delete(clipBufs.keys().next().value);
+  return p;
 }
-function stopClip(){ try { if (!clip.paused) clip.pause(); } catch {} }
+function playClip(url){
+  stopClip(); if (!url) return;
+  const tok = ++clipToken; clipPending = true; music.duck(true);
+  clipBuffer(url).then(buf => {
+    if (tok !== clipToken) return;
+    clipPending = false;
+    const a = getAc(), s = a.createBufferSource();
+    s.buffer = buf; s.connect(a.destination);
+    s.onended = () => { if (clipSrc === s){ clipSrc = null; music.duck(false); } };
+    clipSrc = s; s.start();
+  }).catch(() => { if (tok === clipToken){ clipPending = false; music.duck(false); } });
+}
+function stopClip(){
+  clipToken++;
+  const was = clipSrc || clipPending; clipPending = false;
+  if (clipSrc){ const s = clipSrc; clipSrc = null; try { s.onended = null; s.stop(); } catch {} }
+  if (was) music.duck(false);
+}
 function replayClip(){ if (D && D.phase === 'run' && D.clue && cat(D.cat).style === 'audio') playClip(pbUrl(String(D.clue.q))); }
+// Get the next clue ready ahead of time: decode its sound clip, or load its photo.
+function warmClue(c){
+  if (!D || !c) return;
+  const s = cat(D.cat).style, q = String(c.q);
+  try {
+    if (s === 'audio'){ const u = pbUrl(q); if (u) clipBuffer(u).catch(() => {}); }
+    else if (s === 'photo' && q.startsWith('pb:')){ const u = pbUrl(q); if (u){ const im = new Image(); im.src = u; } }
+  } catch {}
+}
+// Move to the next clue. The one after it is drawn now, so the phone remote can show it the instant
+// the host taps (no waiting for the TV's reply) and the TV can get its sound or photo ready.
+function advanceClue(){
+  D.seq = (D.seq || 0) + 1;
+  D.clue = D.next || drawClue(D.cat);
+  D.next = drawClue(D.cat);
+  warmClue(D.next);
+}
 
 function drawClue(catId){
-  if (D) D.seq = (D.seq || 0) + 1;
   const c = cat(catId);
   if (c.gen) return c.gen();
   if (!c.items || !c.items.length) return drawClue(BUILTIN[0].id);
@@ -2251,7 +2327,7 @@ function countdown(first){
     if (!D || D.phase !== 'count'){ clearInterval(t); return; }
     D.cd--;
     if (D.cd > 0){ const el = $('#cd'); if (el) el.textContent = D.cd; sfx.blip(); queueBroadcast(); }
-    else { clearInterval(t); sfx.go(); D.phase = 'run'; D.clue = drawClue(D.cat); paintDuel(); music.start(); }
+    else { clearInterval(t); sfx.go(); D.phase = 'run'; advanceClue(); paintDuel(); music.start(); }
   }, 750);
 }
 
@@ -2259,7 +2335,7 @@ function correct(){
   if (!D || D.phase !== 'run') return;
   sfx.ding(); D.last = D.clue.a || D.clue.q; D.lastPass = false;
   D.active = D.active === D.a ? D.b : D.a;
-  D.clue = drawClue(D.cat); paintDuel();
+  advanceClue(); paintDuel();
 }
 function pass(){
   if (!D || D.phase !== 'run') return;
@@ -2267,11 +2343,11 @@ function pass(){
   const id = D.active;
   D.time[id] -= S.pass * 1000; D.last = D.clue.a || D.clue.q; D.lastPass = true;
   if (D.time[id] <= 0){ D.time[id] = 0; endDuel(id === D.a ? D.b : D.a); return; }
-  D.clue = drawClue(D.cat); paintDuel(); updateClocks();
+  advanceClue(); paintDuel(); updateClocks();
 }
 function skip(){
   if (!D || D.phase !== 'run') return;
-  D.clue = drawClue(D.cat); paintDuel();
+  advanceClue(); paintDuel();
 }
 function toggleAns(){ if (!D) return; D.showAns = !D.showAns; paintDuel(); }
 function togglePause(){
@@ -2315,7 +2391,7 @@ function tick(t){
   const sec = Math.ceil(D.time[id] / 1000);
   if (sec <= 5 && sec > 0 && D.beeped[id] !== sec){ D.beeped[id] = sec; sfx.tick(); }
   if (D.time[id] <= 0){ D.time[id] = 0; endDuel(id === D.a ? D.b : D.a); return; }
-  if (D.phase === 'pass' && t >= D.passUntil){ D.phase = 'run'; D.last = ''; D.clue = drawClue(D.cat); paintDuel(); }
+  if (D.phase === 'pass' && t >= D.passUntil){ D.phase = 'run'; D.last = ''; advanceClue(); paintDuel(); }
   updateClocks();
 }
 requestAnimationFrame(tick);
@@ -2385,13 +2461,14 @@ const peerId = code => 'squareoff-' + code.toLowerCase();
 const remoteURL = () => `${location.origin}${location.pathname}?remote=${roomCode}`;
 const stripTags = x => String(x || '').replace(/<[^>]*>/g, '');
 
-function clueForRemote(){
-  if (!D || !D.clue) return null;
-  const c = cat(D.cat), q = String(D.clue.q); let k = c.style || 'text';
-  if (k === 'photo'){ if (q.startsWith('pb:')) k = 'pb'; else return {k:'img', q:imgs[q.slice(4)] || '', a:D.clue.a, p:D.clue.p}; }
+// light: leave out a custom photo's image data (used for the next clue, where only the answer matters).
+function clueForRemote(cl = D && D.clue, light = false){
+  if (!D || !cl) return null;
+  const c = cat(D.cat), q = String(cl.q); let k = c.style || 'text';
+  if (k === 'photo'){ if (q.startsWith('pb:')) k = 'pb'; else return {k:'img', q:light ? '' : (imgs[q.slice(4)] || ''), a:cl.a, p:cl.p}; }
   if (k === 'auto') k = /[A-Za-z0-9]/.test(q) ? 'text' : 'emoji';
-  if (k === 'audio') return {k, q:'', a:D.clue.a, p:D.clue.p};
-  return {k, q, a:D.clue.a, p:D.clue.p};
+  if (k === 'audio') return {k, q:'', a:cl.a, p:cl.p};
+  return {k, q, a:cl.a, p:cl.p};
 }
 function viewModel(){
   if (!S) return {phase:'setup'};
@@ -2399,7 +2476,7 @@ function viewModel(){
     const P = id => { const p = pl(id); return {id, name:p.name, color:p.color, t:D.time[id]}; };
     const live = D.phase === 'run' || D.phase === 'pass';
     return {phase:'duel', duel:{cat:catName(D.cat), catId:D.cat, a:P(D.a), b:P(D.b), active:D.active, dphase:D.phase, cd:D.cd, seq:D.seq || 0,
-      clue: live ? clueForRemote() : null, last:D.last || '', lastPass:!!D.lastPass, winner:D.winner || null, pass:S.pass}};
+      clue: live ? clueForRemote() : null, next: live ? clueForRemote(D.next, true) : null, last:D.last || '', lastPass:!!D.lastPass, winner:D.winner || null, pass:S.pass}};
   }
   if (S.phase === 'champ'){ const w = alivePlayers()[0]; return {phase:'champ', winner: w ? {name:w.name, color:w.color} : null, canUndo:S.history.length > 0}; }
   if (S.phase !== 'board') return {phase:'setup'};
@@ -2410,17 +2487,23 @@ function viewModel(){
     challenger:S.challenger, targets: S.challenger ? [...neighbors(S.challenger)] : [], lastWinner: lw && lw.alive ? lw.id : null,
     msg:stripTags(S.msg), picking, flash:flashId, canUndo:S.history.length > 0}};
 }
+// Every message to the phones is numbered, so a phone can drop an older copy that arrives late on the
+// slower of the two routes. BOOT changes when the TV page reloads, which restarts the numbering.
+const BOOT = Math.random().toString(36).slice(2, 8);
+let outNo = 0;
+const stamp = m => { m.n = ++outNo; m.boot = BOOT; return m; };
 let bcastQueued = false;
 function queueBroadcast(){
   if (bcastQueued || !conns.size) return;
   bcastQueued = true;
-  setTimeout(() => { bcastQueued = false; const m = {type:'view', vm:viewModel()}; conns.forEach(c => { try { c.send(m); } catch {} }); }, 0);
+  setTimeout(() => { bcastQueued = false; const m = stamp({type:'view', vm:viewModel()}); conns.forEach(c => { try { c.send(m); } catch {} }); }, 0);
 }
+// The phone runs the clock on its own between these, so they only need to keep it honest.
 setInterval(() => {
   if (!conns.size || !D || !(D.phase === 'run' || D.phase === 'pass')) return;
-  const m = {type:'clock', a:D.time[D.a], b:D.time[D.b], active:D.active};
+  const m = stamp({type:'clock', a:D.time[D.a], b:D.time[D.b], active:D.active, seq:D.seq || 0});
   conns.forEach(c => { try { c.send(m); } catch {} });
-}, 200);
+}, 250);
 // Anything that repaints the TV also refreshes the phone.
 { const f = render; render = function(){ f(); queueBroadcast(); }; }
 { const f = paintBoard; paintBoard = function(){ f(); queueBroadcast(); }; }
@@ -2479,24 +2562,44 @@ function loadMqtt(){
   }));
 }
 const relayTopic = (code, to) => `squareoff-v1/${String(code).toLowerCase()}/${to}`;   // to: 'tv' | 'phone'
+// Both brokers are used at the same time and every message goes out on each, so the TV and the phone always
+// share at least one even if one broker is slow or down, and the faster copy wins. Copies are dropped by id.
 function relayConnect(subTopic, onMsg, onState){
-  let client = null, i = 0, closed = false;
-  const start = async () => {
-    const lib = await loadMqtt().catch(() => null);
-    if (closed) return;
-    if (!lib){ setTimeout(start, 4000); return; }
-    const c = client = lib.connect(RELAY_BROKERS[i % RELAY_BROKERS.length], {connectTimeout:8000, reconnectPeriod:0, clean:true, keepalive:20});
-    let failed = false;
-    c.on('connect', () => { c.subscribe(subTopic, {qos:0}); onState(true); });
-    c.on('message', (t, buf) => { try { onMsg(JSON.parse(buf.toString())); } catch {} });
-    const fail = () => { if (failed) return; failed = true; onState(false); try { c.end(true); } catch {} if (!closed){ i++; setTimeout(start, 1500); } };
-    c.on('close', fail); c.on('offline', fail); c.on('error', () => {});
-  };
-  start();
+  const seen = new Set(), order = [];
+  const fresh = id => { if (!id) return true; if (seen.has(id)) return false; seen.add(id); order.push(id); if (order.length > 400) seen.delete(order.shift()); return true; };
+  let closed = false;
+  const slots = RELAY_BROKERS.map(url => ({url, client:null, gen:0}));
+  const anyUp = () => slots.some(x => x.client && x.client.connected);
+  function start(slot){
+    const gen = ++slot.gen;
+    loadMqtt().then(lib => {
+      if (closed || gen !== slot.gen) return;
+      const c = slot.client = lib.connect(slot.url, {connectTimeout:8000, reconnectPeriod:0, clean:true, keepalive:15});
+      let failed = false;
+      c.on('connect', () => { c.subscribe(subTopic, {qos:0}); onState(true); });
+      c.on('message', (t, buf) => { try { const m = JSON.parse(buf.toString()); if (fresh(m._id)) onMsg(m); } catch {} });
+      const fail = () => {
+        if (failed) return; failed = true;
+        try { c.end(true); } catch {}
+        if (slot.client === c) slot.client = null;
+        if (!anyUp()) onState(false);
+        if (!closed && gen === slot.gen) setTimeout(() => start(slot), 2000);
+      };
+      c.on('close', fail); c.on('offline', fail); c.on('error', () => {});
+    }).catch(() => { if (!closed && gen === slot.gen) setTimeout(() => start(slot), 4000); });
+  }
+  slots.forEach(start);
   return {
-    get up(){ return !!(client && client.connected); },
-    publish(topic, obj){ if (!client || !client.connected) return false; try { client.publish(topic, JSON.stringify(obj), {qos:0}); return true; } catch { return false; } },
-    end(){ closed = true; try { client && client.end(true); } catch {} },
+    get up(){ return anyUp(); },
+    publish(topic, obj){
+      const msg = JSON.stringify({...obj, _id:Math.random().toString(36).slice(2, 11)});
+      let ok = false;
+      slots.forEach(x => { if (x.client && x.client.connected){ try { x.client.publish(topic, msg, {qos:0}); ok = true; } catch {} } });
+      return ok;
+    },
+    // Throw away connections that look open but have gone quiet (common after a phone sleeps) and start fresh.
+    kick(){ slots.forEach(x => { const c = x.client; x.client = null; start(x); try { c && c.end(true); } catch {} }); },
+    end(){ closed = true; slots.forEach(x => { x.gen++; try { x.client && x.client.end(true); } catch {} }); },
   };
 }
 
@@ -2510,7 +2613,8 @@ function initRelay(){
     if (!m || !m.from) return;
     relayPhones.set(m.from, Date.now());
     if (!conns.has(relayConn)){ conns.add(relayConn); remoteStatus(); }
-    if (m.hello) relayConn.send({type:'view', vm:viewModel()});
+    if (m.hello) relayConn.send(stamp({type:'view', vm:viewModel()}));
+    else if (m.ping) relayConn.send({type:'pong'});   // lets the phone know the relay still reaches the TV
     if (m.cmd){ handleCmd(m); queueBroadcast(); }
   }, up => { relayUp = up; remoteStatus(); });
 }
@@ -2520,6 +2624,11 @@ setInterval(() => {
   for (const [id, t] of relayPhones) if (now - t > 15000) relayPhones.delete(id);
   if (!relayPhones.size && conns.has(relayConn)){ conns.delete(relayConn); remoteStatus(); }
 }, 5000);
+// Phones ping every 2 seconds. A direct connection that has gone silent is closed instead of kept around.
+setInterval(() => {
+  const now = Date.now();
+  conns.forEach(c => { if (c !== relayConn && c.seen && now - c.seen > 12000){ conns.delete(c); try { c.close(); } catch {} remoteStatus(); } });
+}, 4000);
 const phoneCount = () => Math.max([...conns].filter(c => c !== relayConn).length, relayPhones.size);
 function initHost(tries = 0){
   initRelay();
@@ -2528,8 +2637,12 @@ function initHost(tries = 0){
   try { peer = new Peer(peerId(roomCode), PEER_OPTS); } catch { peer = null; hostState = 'offline'; remoteStatus(); return; }
   peer.on('open', () => { hostState = 'ready'; remoteStatus(); });
   peer.on('connection', conn => {
-    conn.on('open', () => { conns.add(conn); try { conn.send({type:'view', vm:viewModel()}); } catch {} remoteStatus(); });
-    conn.on('data', m => { handleCmd(m); queueBroadcast(); });
+    conn.on('open', () => { conn.seen = Date.now(); conns.add(conn); try { conn.send(stamp({type:'view', vm:viewModel()})); } catch {} remoteStatus(); });
+    conn.on('data', m => {
+      conn.seen = Date.now();
+      if (m && m.type === 'ping'){ try { conn.send({type:'pong'}); } catch {} return; }
+      handleCmd(m); queueBroadcast();
+    });
     const drop = () => { conns.delete(conn); remoteStatus(); };
     conn.on('close', drop); conn.on('error', drop);
   });
@@ -2582,99 +2695,148 @@ function bootRemote(code){
   document.title = 'Square Off remote';
   let rp = null, rc = null, vm = null, timer = null, stuck = null, attempts = 0;
   const myId = Math.random().toString(36).slice(2, 10);
-  let relayLive = false;   // true once a TV message has arrived over the relay
-  const linked = () => (rc && rc.open) || relayLive;
-  const showLinked = () => setStat(true, 'Connected');
-  const relayP = relayConnect(relayTopic(code, 'phone'), m => {
-    if (!relayLive){ relayLive = true; clearTimeout(stuck); attempts = 0; showLinked(); }
-    lastRelay = Date.now(); onMsg(m);
-  }, up => { if (up) relayP.publish(relayTopic(code, 'tv'), {from:myId, hello:1}); else { relayLive = false; if (!linked()) setStat(false, 'Reconnecting…'); } });
-  let lastRelay = 0;
-  // Keep the TV aware of this phone, and ask for the current screen until one arrives.
-  setInterval(() => {
-    if (!relayP.up) return;
-    relayP.publish(relayTopic(code, 'tv'), vm ? {from:myId, ping:1} : {from:myId, hello:1});
-    if (relayLive && Date.now() - lastRelay > 20000){ relayLive = false; if (!linked()) setStat(false, 'Reconnecting…'); }
-  }, 3000);
-  // One route for commands, so a tap never counts twice: direct if it's open, otherwise the relay.
-  const transmit = obj => {
-    if (rc && rc.open){ try { rc.send(obj); return true; } catch {} }
-    if (relayP.up) return relayP.publish(relayTopic(code, 'tv'), {...obj, from:myId});
-    return false;
-  };
+  // The phone listens on two routes: a direct connection to the TV and the relay. Each route counts as
+  // working only while the TV is actually answering on it (the phone pings every 2 seconds and the TV
+  // replies), so a connection that went quiet while the phone slept, or between rounds, is noticed and
+  // replaced instead of silently swallowing taps.
+  let relayLive = false, lastRelay = 0, lastDirect = 0, lastKick = 0;
+  let tvBoot = '', lastViewNo = 0, lastClockNo = 0, lastSync = 0;
+  const directOk = () => !!(rc && rc.open && Date.now() - lastDirect < 6000);
+  const linked = () => directOk() || relayLive;
   app.innerHTML = `<div class="remote">
     <div class="r-head"><span class="logo">Square<b>.</b>Off</span><span id="rStat"><span class="dot"></span>Connecting…</span></div>
     <div class="r-main" id="rMain"><div class="r-sub" style="margin:auto">Connecting to game ${esc(code)}…</div></div></div>`;
-  const setStat = (on, text) => { $('#rStat').innerHTML = `<span class="dot${on ? ' on' : ''}"></span>${esc(text)}`; };
+  let statKey = '';
+  const setStat = (on, text) => { const k = on + text; if (k === statKey) return; statKey = k; const el = $('#rStat'); if (el) el.innerHTML = `<span class="dot${on ? ' on' : ''}"></span>${esc(text)}`; };
+  const refreshStat = () => linked() ? setStat(true, directOk() ? 'Connected' : 'Connected · relay') : setStat(false, 'Reconnecting…');
+  function heard(route){
+    if (route === 'relay'){ lastRelay = Date.now(); relayLive = true; } else lastDirect = Date.now();
+    clearTimeout(stuck); attempts = 0; refreshStat();
+  }
+  const relayP = relayConnect(relayTopic(code, 'phone'), m => { heard('relay'); onMsg(m); },
+    up => { if (up) relayP.publish(relayTopic(code, 'tv'), {from:myId, hello:1}); else { relayLive = false; refreshStat(); } });
+  setInterval(() => {
+    const now = Date.now();
+    if (relayLive && now - lastRelay > 7000) relayLive = false;
+    // Ask for the whole screen whenever the relay isn't confirmed, otherwise just check in.
+    if (relayP.up) relayP.publish(relayTopic(code, 'tv'), vm && relayLive ? {from:myId, ping:1} : {from:myId, hello:1});
+    if (relayP.up && now - lastRelay > 12000 && now - lastKick > 20000){ lastKick = now; relayP.kick(); }
+    if (rc && rc.open){
+      try { rc.send({type:'ping'}); } catch {}
+      if (lastDirect && now - lastDirect > 8000){ lastDirect = 0; connect(); }
+    }
+    refreshStat();
+  }, 2000);
+  // One route for commands, so a tap never counts twice: direct if the TV is answering there, otherwise the relay.
+  const transmit = obj => {
+    if (rc && rc.open && (directOk() || !relayP.up)){ try { rc.send(obj); return true; } catch {} }
+    if (relayP.up) return relayP.publish(relayTopic(code, 'tv'), {...obj, from:myId});
+    return false;
+  };
   const retry = (ms = 2000) => { clearTimeout(timer); timer = setTimeout(connect, ms); };
   function connect(){
     clearTimeout(timer);
     try { if (rc) rc.close(); } catch {} try { if (rp) rp.destroy(); } catch {}
-    if (!window.Peer){ setStat(false, 'No internet connection'); return; }
+    rc = null; lastDirect = 0;
+    if (!window.Peer){ refreshStat(); return; }
     rp = new Peer(PEER_OPTS);
     attempts++;
     clearTimeout(stuck);
     stuck = setTimeout(() => {
-      if (linked()) return;
+      if (directOk()) return;
+      if (relayLive){ retry(20000); return; }   // the relay is carrying the game; try the direct route again later
       setStat(false, 'Still connecting…');
-      if (attempts >= 2) $('#rMain').innerHTML = `<div class="r-msg" style="margin:auto;text-align:center">Can't reach the game yet.<br><br>On the TV, open <b>Phone remote</b> and check the code says <b>${esc(code)}</b>. If it shows a different code, scan the new QR code.<br><br>Only keep one copy of the game open, and try the phone on the same Wi-Fi as the TV.</div>`;
+      if (attempts >= 2 && !vm) $('#rMain').innerHTML = `<div class="r-msg" style="margin:auto;text-align:center">Can't reach the game yet.<br><br>On the TV, open <b>Phone remote</b> and check the code says <b>${esc(code)}</b>. If it shows a different code, scan the new QR code.<br><br>Only keep one copy of the game open, and try the phone on the same Wi-Fi as the TV.</div>`;
       connect();
     }, 10000);
     rp.on('open', () => {
-      rc = rp.connect(peerId(code), {reliable:true});
-      rc.on('open', () => { clearTimeout(stuck); attempts = 0; showLinked(); });
-      rc.on('data', onMsg);
-      rc.on('close', () => { if (!linked()) setStat(false, 'Reconnecting…'); retry(); });
-      rc.on('error', () => { if (!linked()) setStat(false, 'Reconnecting…'); retry(); });
+      const c = rc = rp.connect(peerId(code), {reliable:true});
+      c.on('open', () => { if (rc === c) heard('direct'); });
+      c.on('data', m => { if (rc !== c) return; heard('direct'); if (m && m.type !== 'pong') onMsg(m); });
+      const down = () => { if (rc !== c) return; rc = null; lastDirect = 0; refreshStat(); retry(relayLive ? 15000 : 2000); };
+      c.on('close', down); c.on('error', down);
     });
-    rp.on('error', e => { if (!linked()) setStat(false, e.type === 'peer-unavailable' ? 'Game not found. Open Phone remote on the TV.' : 'Reconnecting…'); retry(e.type === 'peer-unavailable' ? 6000 : 3000); });
+    rp.on('error', e => {
+      if (!linked()) setStat(false, e.type === 'peer-unavailable' ? 'Game not found. Open Phone remote on the TV.' : 'Reconnecting…');
+      retry(relayLive ? 20000 : e.type === 'peer-unavailable' ? 6000 : 3000);
+    });
   }
-  // Correct / Pass / Skip: the phone advances its own clue counter right away, so quick back-to-back
-  // taps all count even before the TV's update arrives. A second tap within 350 ms is treated as an
-  // accidental double tap and ignored.
+  // Ask the TV to resend the whole screen (used when the phone notices it has fallen out of step).
+  const requestSync = () => { const now = Date.now(); if (now - lastSync < 1000) return; lastSync = now; transmit({cmd:'sync'}); };
+
+  // The phone runs the duel clock itself between the TV's clock updates, so it counts down smoothly.
+  let clockAt = performance.now();
+  const shown = p => {
+    const d = vm.duel; let t = p.t;
+    if ((d.dphase === 'run' || d.dphase === 'pass') && d.active === p.id) t -= Math.min(1000, performance.now() - clockAt);
+    return Math.max(0, t);
+  };
+  const settleClocks = () => { const d = vm.duel; d.a.t = shown(d.a); d.b.t = shown(d.b); clockAt = performance.now(); };
+  setInterval(() => { if (vm && vm.duel && (vm.duel.dphase === 'run' || vm.duel.dphase === 'pass')) clocks(); }, 100);
+
+  // Correct / Pass / Skip: the phone moves to the next clue right away (the TV sends it ahead of time),
+  // so the host never waits on the network to see the next answer. A second tap within 350 ms is
+  // treated as an accidental double tap and ignored.
   const ACT = new Set(['correct', 'pass', 'skip']);
   let lastAct = 0, optSeq = 0, optAt = 0;
   function send(cmd, arg){
-    if (!linked()){ setStat(false, 'Not connected. Retrying…'); connect(); return; }
+    if (!linked()){ connect(); if (relayP.up) relayP.publish(relayTopic(code, 'tv'), {from:myId, hello:1}); }
     if (ACT.has(cmd)){
       const now = performance.now();
-      if (now - lastAct < 350 || !vm || !vm.duel || !vm.duel.clue) return;
+      if (now - lastAct < 350 || !vm || !vm.duel || !vm.duel.clue || vm.duel.dphase !== 'run') return;
       lastAct = now;
       const d = vm.duel;
-      if (!transmit({cmd, arg, seq:d.seq})) return;
+      if (!transmit({cmd, arg, seq:d.seq})){ setStat(false, 'Not connected. Retrying…'); return; }
+      settleClocks();
+      const was = d.clue;
       d.seq = (d.seq || 0) + 1; optSeq = d.seq; optAt = now;
+      if (cmd !== 'skip'){ d.last = was.a || was.q || ''; d.lastPass = cmd === 'pass'; }
+      if (cmd === 'pass'){ const p = d.active === d.a.id ? d.a : d.b; p.t = Math.max(0, p.t - d.pass * 1000); }
       if (cmd === 'correct') d.active = d.active === d.a.id ? d.b.id : d.a.id;
-      const ans = $('.r-ans'); if (ans){ ans.textContent = '…'; ans.classList.add('pending'); }
-      const img = $('.r-clue'); if (img) img.classList.add('pending');
+      if (d.next){ d.clue = d.next; d.next = null; draw(); }
+      else {
+        const ans = $('.r-ans'); if (ans){ ans.textContent = '…'; ans.classList.add('pending'); }
+        const img = $('.r-clue'); if (img) img.classList.add('pending');
+      }
       clocks();
-    } else {
-      transmit({cmd, arg, seq: vm && vm.duel ? vm.duel.seq : 0});
-    }
+    } else if (!transmit({cmd, arg, seq: vm && vm.duel ? vm.duel.seq : 0})){ setStat(false, 'Not connected. Retrying…'); return; }
     if (navigator.vibrate) navigator.vibrate(25);
   }
   // Load a category's photos before its duel starts.
   const preload = id => { if (id && String(id).startsWith('ph-')) loadPB(id); };
   function onMsg(m){
     if (!m) return;
+    // The TV sends everything over both routes and numbers it; drop copies and anything older than what's shown.
+    if (m.boot && m.boot !== tvBoot){ tvBoot = m.boot; lastViewNo = 0; lastClockNo = 0; }
     if (m.type === 'view'){
-      vm = m.vm;
-      // An update sent just before her tap reached the TV can arrive after it; don't let it undo the tap.
-      const stale = vm.duel && vm.duel.seq < optSeq && performance.now() - optAt < 1500;
-      if (stale) vm.duel.seq = optSeq;
+      if (m.n){ if (m.n <= lastViewNo) return; lastViewNo = m.n; }
+      const nd = m.vm && m.vm.duel;
+      // An update sent just before the tap reached the TV can arrive after it; don't let it undo the tap.
+      if (nd && vm && vm.duel && nd.dphase === 'run' && (nd.seq || 0) < optSeq && performance.now() - optAt < 1500) return;
+      vm = m.vm; clockAt = performance.now();
       draw();
-      if (stale){ const a = $('.r-ans'); if (a){ a.textContent = '…'; a.classList.add('pending'); } }
       if (vm.duel) preload(vm.duel.catId);
       else if (vm.board && vm.board.challenger) vm.board.targets.forEach(id => { const p = vm.board.players.find(x => x.id === id); if (p) preload(p.catId); });
     }
-    else if (m.type === 'clock' && vm && vm.duel){ vm.duel.a.t = m.a; vm.duel.b.t = m.b; vm.duel.active = m.active; clocks(); }
+    else if (m.type === 'clock' && vm && vm.duel){
+      if (m.n){ if (m.n <= lastClockNo) return; lastClockNo = m.n; }
+      const ds = vm.duel.seq || 0;
+      if (m.seq != null && m.seq !== ds){
+        // The TV is on a different clue than the phone: either an update got lost, or the TV didn't take a tap.
+        if (m.seq > ds || performance.now() - optAt > 1500) requestSync();
+        if (m.seq < ds) return;
+      }
+      vm.duel.a.t = m.a; vm.duel.b.t = m.b; vm.duel.active = m.active; clockAt = performance.now(); clocks();
+    }
   }
   window.onPBLoaded = () => { if (vm && vm.duel && vm.duel.clue && vm.duel.clue.k === 'pb') draw(); };
   function clocks(){
     const d = vm.duel;
     [['A', d.a], ['B', d.b]].forEach(([k, p]) => {
       const el = $('#rc' + k), box = $('#rp' + k); if (!el) return;
-      el.textContent = fmt(p.t);
-      el.classList.toggle('low', p.t < 5000 && d.active === p.id);
+      const t = shown(p);
+      el.textContent = fmt(t);
+      el.classList.toggle('low', t < 5000 && d.active === p.id);
       box.classList.toggle('on', d.active === p.id);
     });
   }
@@ -2721,7 +2883,7 @@ function bootRemote(code){
       main.innerHTML = h; return;
     }
     const d = vm.duel, A = d.a, B = d.b;
-    const pc = (p, k) => `<div class="r-pl${d.active === p.id ? ' on' : ''}" id="rp${k}" style="--c:${p.color}"><b style="color:${p.color};filter:brightness(1.4)">${esc(p.name)}</b><div class="r-clk" id="rc${k}">${fmt(p.t)}</div></div>`;
+    const pc = (p, k) => `<div class="r-pl${d.active === p.id ? ' on' : ''}" id="rp${k}" style="--c:${p.color}"><b style="color:${p.color};filter:brightness(1.4)">${esc(p.name)}</b><div class="r-clk" id="rc${k}">${fmt(shown(p))}</div></div>`;
     const head = `<div class="r-label">${esc(d.cat)}</div><div class="r-players">${pc(A, 'A')}${pc(B, 'B')}</div>`;
     const who = p => `<button class="r-btn who" data-cmd="first" data-arg="${p.id}" style="background:${p.color}">${esc(p.name)}</button>`;
     if (d.dphase === 'pick'){
@@ -2770,7 +2932,17 @@ function bootRemote(code){
     if (ACT.has(b.dataset.cmd) && e.detail !== 0) return;   // already handled on pointerdown (keyboard still works)
     send(b.dataset.cmd, b.dataset.arg);
   });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible'){ requestWake(); if (!rc || !rc.open) connect(); if (relayP.up) relayP.publish(relayTopic(code, 'tv'), {from:myId, hello:1}); } });
+  // Coming back to the phone (unlocking it, switching back to the browser): check both routes right away.
+  const wake = () => {
+    requestWake();
+    if (Date.now() - lastRelay > 7000){ relayLive = false; if (Date.now() - lastKick > 5000){ lastKick = Date.now(); relayP.kick(); } }
+    if (!directOk()) connect();
+    if (relayP.up) relayP.publish(relayTopic(code, 'tv'), {from:myId, hello:1});
+    refreshStat();
+  };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
+  window.addEventListener('pageshow', e => { if (e.persisted) wake(); });
+  window.addEventListener('online', wake);
   requestWake(); connect();
 }
 
