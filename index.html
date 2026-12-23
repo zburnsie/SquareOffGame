@@ -131,6 +131,7 @@ textarea{min-height:120px; resize:vertical; font-family:var(--mono); font-size:.
 .clue{font-weight:800; line-height:1.1; max-width:100%; overflow-wrap:anywhere; text-wrap:balance}
 .clue.emoji{font-family:var(--emoji); font-size:clamp(64px, 15vmin, 190px); line-height:1.15}
 .clue.text{font-family:var(--display); font-size:clamp(34px, 8vmin, 104px)}
+.clue.pattern{font-family:var(--emoji); font-size:min(2.6vw, 6vmin); line-height:1.5; letter-spacing:0}
 .clue.count{font-family:var(--emoji); font-size:clamp(30px, 6.4vmin, 70px); letter-spacing:.12em; line-height:1.3; max-width:18ch}
 .clue.passing{opacity:.25}
 .reveal{min-height:1.4em; font-family:var(--display); font-weight:800; font-size:clamp(1.4rem, 4vw, 2.6rem); color:var(--gold)}
@@ -1396,7 +1397,53 @@ regalo|gift`)},
     const arr = shuffle([...Array(n).fill(t), ...Array.from({length:m}, () => pool[1 + rand(2)])]);
     return {q:arr.join(''), a:String(n), p:`How many ${t}?`};
  }},
+ {id:'usmap', name:'US States (map)', style:'world', prompt:'Name the gold state', items:[["US:Alabama", "Alabama"], ["US:Alaska", "Alaska"], ["US:Arizona", "Arizona"], ["US:Colorado", "Colorado"], ["US:Florida", "Florida"], ["US:Georgia", "Georgia"], ["US:Indiana", "Indiana"], ["US:Kansas", "Kansas"], ["US:Maine", "Maine"], ["US:Massachusetts", "Massachusetts"], ["US:Minnesota", "Minnesota"], ["US:New Jersey", "New Jersey"], ["US:North Carolina", "North Carolina"], ["US:North Dakota", "North Dakota"], ["US:Oklahoma", "Oklahoma"], ["US:Pennsylvania", "Pennsylvania"], ["US:South Dakota", "South Dakota"], ["US:Texas", "Texas"], ["US:Wyoming", "Wyoming"], ["US:Connecticut", "Connecticut"], ["US:Missouri", "Missouri"], ["US:West Virginia", "West Virginia"], ["US:Illinois", "Illinois"], ["US:New Mexico", "New Mexico"], ["US:Arkansas", "Arkansas"], ["US:California", "California"], ["US:Delaware", "Delaware"], ["US:Hawaii", "Hawaii"], ["US:Iowa", "Iowa"], ["US:Kentucky", "Kentucky"], ["US:Maryland", "Maryland"], ["US:Michigan", "Michigan"], ["US:Mississippi", "Mississippi"], ["US:Montana", "Montana"], ["US:New Hampshire", "New Hampshire"], ["US:New York", "New York"], ["US:Ohio", "Ohio"], ["US:Oregon", "Oregon"], ["US:Tennessee", "Tennessee"], ["US:Utah", "Utah"], ["US:Virginia", "Virginia"], ["US:Washington", "Washington"], ["US:Wisconsin", "Wisconsin"], ["US:Nebraska", "Nebraska"], ["US:South Carolina", "South Carolina"], ["US:Idaho", "Idaho"], ["US:Nevada", "Nevada"], ["US:Vermont", "Vermont"], ["US:Louisiana", "Louisiana"], ["US:Rhode Island", "Rhode Island"]]},
+ {id:'pattern', name:'Finish the Pattern', style:'auto', gen:() => genPattern()},
+ {id:'nick', name:'Nickelodeon Characters', style:'text', prompt:'Which Nickelodeon character?', items:[["Lives in a pineapple under the sea", "SpongeBob SquarePants"], ["Pink starfish who lives under a rock", "Patrick Star"], ["Grumpy cashier who plays the clarinet", "Squidward"], ["Red crab obsessed with money", "Mr. Krabs"], ["Texan squirrel in an air dome", "Sandy Cheeks"], ["Tiny villain after the secret formula", "Plankton"], ["Plankton's computer wife", "Karen"], ["Snail who says \"meow\"", "Gary the Snail"], ["Boating school teacher who puffs up", "Mrs. Puff"], ["Mr. Krabs's whale daughter", "Pearl"], ["Adventurous baby in a diaper with a screwdriver", "Tommy Pickles"], ["Nervous redheaded toddler in glasses", "Chuckie Finster"], ["Bossy blonde cousin with a Cynthia doll", "Angelica Pickles"], ["Best friend of Angelica with braids and beads", "Susie Carmichael"], ["Bald boy with an arrow on his head", "Aang"], ["Waterbender who narrates the opening", "Katara"], ["Boomerang-throwing brother with a ponytail", "Sokka"], ["Blind earthbender", "Toph"], ["Banished prince with a scar on his eye", "Prince Zuko"], ["Tea-loving uncle", "Uncle Iroh"], ["Aang's flying bison", "Appa"], ["Aang's flying lemur", "Momo"], ["Avatar after Aang", "Korra"], ["Boy with a football-shaped head", "Arnold"], ["Bully with a unibrow who secretly loves Arnold", "Helga"], ["Arnold's best friend with very tall hair", "Gerald"], ["Boy with pink hat and fairy godparents", "Timmy Turner"], ["Green-haired fairy godfather", "Cosmo"], ["Pink-haired fairy godmother", "Wanda"], ["Evil babysitter with red hair", "Vicky"], ["Boy genius with a giant swirl of hair", "Jimmy Neutron"], ["Jimmy Neutron's robot dog", "Goddard"], ["Llama-loving friend of Jimmy Neutron", "Carl Wheezer"], ["Ultra Lord superfan", "Sheen"], ["Half-ghost teenage boy", "Danny Phantom"], ["Teenage robot also called XJ-9", "Jenny Wakeman"], ["Dim-witted cat who loves \"Happy Happy Joy Joy\"", "Stimpy"], ["Doug's crush", "Patti Mayonnaise"], ["Doug's dog", "Porkchop"], ["Doug's blue best friend", "Skeeter"], ["Eliza who can talk to animals", "Eliza Thornberry"], ["The Thornberrys' chimpanzee", "Darwin"], ["Wallaby with a modern life", "Rocko"], ["Bilingual explorer with a talking backpack", "Dora the Explorer"], ["Dora's monkey friend", "Boots"], ["Sneaky fox who swipes", "Swiper"], ["Blue puppy who leaves paw prints", "Blue"], ["Host in a green striped shirt", "Steve"], ["Boy who leads the rescue pups", "Ryder"], ["Police pup on PAW Patrol", "Chase"], ["Fire pup on PAW Patrol", "Marshall"], ["Web show host whose sidekick is Sam", "Carly Shay"], ["Loves meat and carries a butter sock", "Sam Puckett"], ["Carly's artist brother", "Spencer"], ["Only boy in a family with ten sisters", "Lincoln Loud"], ["Works the counter at Good Burger", "Ed"], ["Kid who writes in a journal and dreams he is Quailman", "Doug Funnie"], ["Baby twins who eat bugs", "Phil and Lil"], ["Teacher who twitches and yells about fairies", "Mr. Crocker"], ["Hot-tempered chihuahua with a cat best friend", "Ren"], ["Dora's animal-rescuing cousin", "Diego"]]},
+ {id:'usholidays', name:'US Holidays (by date)', style:'text', prompt:'Which holiday?', items:[["January 1", "New Year's Day"], ["Third Monday in January", "Martin Luther King Jr. Day"], ["February 2", "Groundhog Day"], ["February 14", "Valentine's Day"], ["Third Monday in February", "Presidents' Day"], ["March 14 (3.14)", "Pi Day"], ["March 17", "St. Patrick's Day"], ["April 1", "April Fools' Day"], ["April 22", "Earth Day"], ["Last Friday in April (plant a tree)", "Arbor Day"], ["May 4", "Star Wars Day"], ["May 5", "Cinco de Mayo"], ["Second Sunday in May", "Mother's Day"], ["Last Monday in May", "Memorial Day"], ["June 14", "Flag Day"], ["June 19", "Juneteenth"], ["Third Sunday in June", "Father's Day"], ["July 4", "Independence Day"], ["July 24 (Utah)", "Pioneer Day"], ["First Monday in September", "Labor Day"], ["September 17", "Constitution Day"], ["Second Monday in October", "Columbus Day / Indigenous Peoples' Day"], ["October 31", "Halloween"], ["November 11", "Veterans Day"], ["Fourth Thursday in November", "Thanksgiving"], ["The day after Thanksgiving", "Black Friday"], ["The Monday after Thanksgiving", "Cyber Monday"], ["December 7", "Pearl Harbor Remembrance Day"], ["December 24", "Christmas Eve"], ["December 25", "Christmas"], ["December 26 to January 1", "Kwanzaa"], ["December 31", "New Year's Eve"], ["The day before Ash Wednesday", "Mardi Gras"], ["The Friday before Easter", "Good Friday"], ["A Sunday in spring with an egg hunt", "Easter"], ["February 29", "Leap Day"]]},
+ {id:'candy', name:'Candy', style:'photo', prompt:'Name the candy', items:[["pb:ph-candy-and-snacks:0", "Airheads"], ["pb:ph-candy-and-snacks:1", "Almond Joy"], ["pb:ph-candy-and-snacks:3", "Cadbury Creme Egg"], ["pb:ph-candy-and-snacks:4", "Candy corn"], ["pb:ph-candy-and-snacks:10", "Dum Dums"], ["pb:ph-candy-and-snacks:11", "Everlasting Gobstopper"], ["pb:ph-candy-and-snacks:12", "Ferrero Rocher"], ["pb:ph-candy-and-snacks:14", "Fruit Roll-Ups"], ["pb:ph-candy-and-snacks:15", "Fruit by the Foot"], ["pb:ph-candy-and-snacks:18", "Gummy bears"], ["pb:ph-candy-and-snacks:19", "Gushers"], ["pb:ph-candy-and-snacks:20", "Hershey's Kisses"], ["pb:ph-candy-and-snacks:21", "Jolly Rancher"], ["pb:ph-candy-and-snacks:22", "Junior Mints"], ["pb:ph-candy-and-snacks:23", "Kit Kat"], ["pb:ph-candy-and-snacks:24", "M&M's"], ["pb:ph-candy-and-snacks:25", "Mike and Ike"], ["pb:ph-candy-and-snacks:26", "Milk Duds"], ["pb:ph-candy-and-snacks:27", "Nerds"], ["pb:ph-candy-and-snacks:31", "Peeps"], ["pb:ph-candy-and-snacks:32", "Pez"], ["pb:ph-candy-and-snacks:33", "Pop Rocks"], ["pb:ph-candy-and-snacks:36", "Reese's Peanut Butter Cups"], ["pb:ph-candy-and-snacks:38", "Ring Pop"], ["pb:ph-candy-and-snacks:40", "Rolo"], ["pb:ph-candy-and-snacks:41", "Skittles"], ["pb:ph-candy-and-snacks:42", "Snickers"], ["pb:ph-candy-and-snacks:43", "Sour Patch Kids"], ["pb:ph-candy-and-snacks:44", "Starburst"], ["pb:ph-candy-and-snacks:45", "Swedish Fish"], ["pb:ph-candy-and-snacks:47", "Tic Tac"], ["pb:ph-candy-and-snacks:48", "Toblerone"], ["pb:ph-candy-and-snacks:49", "Tootsie Roll"], ["pb:ph-candy-and-snacks:51", "Twix"], ["pb:ph-candy-and-snacks:52", "Twizzlers"], ["pb:ph-candy-and-snacks:53", "Whoppers"]]},
 ];
+// Finish the Pattern: number, letter, word and emoji sequences, a new one every time.
+const PATTERN_SETS = [
+  [['🔴','Red'],['🔵','Blue'],['🟢','Green'],['🟡','Yellow'],['🟣','Purple'],['🟠','Orange']],
+  [['🟥','Red'],['🟦','Blue'],['🟩','Green'],['🟨','Yellow'],['🟪','Purple']],
+  [['🍎','Apple'],['🍌','Banana'],['🍇','Grapes'],['🍓','Strawberry'],['🍉','Watermelon']],
+  [['🐶','Dog'],['🐱','Cat'],['🐸','Frog'],['🐵','Monkey'],['🦄','Unicorn']],
+  [['🎄','Christmas tree'],['🎁','Present'],['⛄','Snowman'],['⭐','Star'],['🔔','Bell']],
+  [['⬆️','Up'],['➡️','Right'],['⬇️','Down'],['⬅️','Left']],
+];
+const PATTERN_WORDS = [
+  ['Mon, Tue, Wed, Thu, ?','Friday'],['Jan, Mar, May, Jul, ?','September'],['J, F, M, A, M, J, ?','J (July)'],['S, M, T, W, T, F, ?','S (Saturday)'],
+  ['O, T, T, F, F, S, S, ?','E (Eight)'],['R, O, Y, G, B, I, ?','V (Violet)'],['Do, Re, Mi, Fa, ?','Sol'],['1st, 2nd, 3rd, 4th, ?','5th'],
+  ['A, E, I, O, ?','U'],['Spring, Summer, Fall, ?','Winter'],['Mercury, Venus, Earth, ?','Mars'],['Penny, Nickel, Dime, ?','Quarter'],
+  ['I, II, III, IV, ?','V'],['10, Jack, Queen, King, ?','Ace'],['Z, Y, X, W, ?','V'],['Q, W, E, R, T, ?','Y'],
+  ['Freshman, Sophomore, Junior, ?','Senior'],['Triangle, Square, Pentagon, ?','Hexagon'],['Bronze, Silver, ?','Gold'],['Morning, Afternoon, Evening, ?','Night'],
+  ['Second, Minute, Hour, ?','Day'],['Inch, Foot, Yard, ?','Mile'],['North, East, South, ?','West'],['Single, Double, Triple, ?','Home run'],
+];
+let lastPattern = '';
+function genPattern(){
+  let c;
+  do { c = makePattern(); } while (c.q === lastPattern);
+  lastPattern = c.q;
+  return {...c, p:'What comes next?'};
+}
+function makePattern(){
+  const k = rand(10), seq = f => [0, 1, 2, 3, 4].map(f), num = v => ({q:v.slice(0, 4).join(', ') + ', ?', a:String(v[4])});
+  if (k < 4){
+    const set = shuffle(pick(PATTERN_SETS)), unit = pick(['ab', 'abc', 'aab', 'abb', 'aabb', 'abac', 'abcb']);
+    const at = i => set[unit.charCodeAt(i % unit.length) - 97], n = unit.length * 2 + rand(unit.length);
+    return {q:Array.from({length:n}, (_, i) => at(i)[0]).join('') + '❓', a:at(n)[1]};
+  }
+  if (k === 4){ const [q, a] = pick(PATTERN_WORDS); return {q, a}; }
+  if (k === 5){ const s = 1 + rand(20), d = pick([2, 3, 4, 5, 6, 7, 9, 10, 11, 25]); return num(seq(i => s + d * i)); }
+  if (k === 6){ const d = pick([2, 3, 4, 5, 6, 7, 10]), s = d * 5 + rand(40); return num(seq(i => s - d * i)); }
+  if (k === 7){ const r = pick([2, 2, 3, 10]), s = 1 + rand(5); return num(seq(i => s * r ** i)); }
+  if (k === 8){ const m = rand(3), s = rand(4);
+    if (m === 0) return num(seq(i => (i + 1 + s) ** 2));
+    if (m === 1){ const v = [1 + rand(3), 2 + rand(4)]; while (v.length < 6) v.push(v[v.length - 1] + v[v.length - 2]); return {q:v.slice(0, 5).join(', ') + ', ?', a:String(v[5])}; }
+    const v = [1 + rand(6)]; for (let i = 1; i < 5; i++) v.push(v[i - 1] + i); return num(v); }
+  const d = pick([1, 2, 3]), s = rand(26 - 4 * d); return num(seq(i => String.fromCharCode(65 + s + d * i)));
+}
 const WORDS = 'PARTY CANDLE BALLOON PRESENT GUITAR PLANET ORANGE GARDEN PIRATE ROCKET CASTLE WINTER SUMMER PENCIL BASKET MONKEY DRAGON CAMERA JUNGLE TURTLE PICNIC ISLAND SPIDER BUTTER COOKIE FOREST CHERRY PUZZLE MAGNET TICKET MARBLE HAMMER BRIDGE CACTUS FINGER JACKET KITTEN LADDER PILLOW SCHOOL TOMATO WALLET YELLOW ZIPPER BANANA CIRCUS DONKEY GOBLIN HELMET KETTLE LIZARD MUFFIN NAPKIN PEPPER RABBIT SALMON TEAPOT VIOLIN WIZARD CONFETTI'.split(' ');
 
 const COLORS = ['#e8173a','#00a8cc','#e0a800','#8a2be2','#16a843','#ff6a00','#2a5cff','#ff2ea6','#00a693','#c0392b','#6c5ce7','#c99a06','#0a8fe0','#e84393','#22994f','#ff4757','#3742fa','#ec8f00','#1fb85c','#a55eea','#1e7fe0','#ff5533','#1aa35a','#8854d0','#eb3b5a','#0d9e97','#f07a1a','#4b7bec','#d9a20f','#2f95d8'];
@@ -1781,7 +1828,17 @@ let imgs = {};
 const SHAPES = {states:{}, countries:{}};
 fetch('states.json').then(r => r.json()).then(j => { SHAPES.states = j; }).catch(() => {});
 fetch('world.json').then(r => r.json()).then(j => { SHAPES.world = j; }).catch(() => {});
+function usSVG(name){
+  const st = SHAPES.states[name];
+  if (!st) return '';
+  const [x, y, w, h] = st.vb.split(' ').map(Number);
+  // Rhode Island, Delaware and the other small ones get a ring so they can be found across the room.
+  const ring = Math.max(w, h) < 60 ? `<circle cx="${x + w / 2}" cy="${y + h / 2}" r="${Math.max(w, h) / 2 + 16}" fill="none" stroke="#fff" stroke-width="3" vector-effect="non-scaling-stroke"/>` : '';
+  const others = Object.entries(SHAPES.states).filter(([n]) => n !== name).map(([, o]) => `<path d="${o.d}" fill-rule="evenodd"/>`).join('');
+  return `<svg viewBox="-70 1 1039 618" aria-hidden="true">${others}<path class="hit" d="${st.d}" fill-rule="evenodd"/>${ring}</svg>`;
+}
 function worldSVG(name){
+  if (name.startsWith('US:')) return usSVG(name.slice(3));
   const W = SHAPES.world, t = W && W.t[name];
   if (!t) return '';
   const k = Math.cos(t.lat * Math.PI / 180);
@@ -2244,7 +2301,7 @@ function paintDuel(){
   $('#prompt').textContent = live && D.clue ? (D.clue.p || '') : '';
   const clue = $('#clue');
   const cs = cat(D.cat).style || 'text', SH = SHAPES[cat(D.cat).shapes || 'states'] || {}, noLabel = cat(D.cat).shapes === 'countries';
-  clue.className = 'clue ' + (cs === 'auto' ? (D.clue && /[A-Za-z0-9]/.test(D.clue.q) ? 'text' : 'emoji') : cs === 'state' && !(D.clue && SH[D.clue.q]) ? 'text' : cs);
+  clue.className = 'clue ' + (cs === 'auto' ? (D.clue && /[A-Za-z0-9]/.test(D.clue.q) ? 'text' : D.clue && D.clue.q.endsWith('❓') ? 'pattern' : 'emoji') : cs === 'state' && !(D.clue && SH[D.clue.q]) ? 'text' : cs);
   if (live && D.clue && cs === 'world'){
     if (clue.dataset.q !== D.clue.q){ const svg = worldSVG(D.clue.q); clue.innerHTML = svg || '<div class="missing-ph">Map still loading. Press Skip.</div>'; clue.dataset.q = svg ? D.clue.q : ''; }
   } else if (live && D.clue && cs === 'state' && noLabel && !SH[D.clue.q]){
@@ -2466,7 +2523,7 @@ function clueForRemote(cl = D && D.clue, light = false){
   if (!D || !cl) return null;
   const c = cat(D.cat), q = String(cl.q); let k = c.style || 'text';
   if (k === 'photo'){ if (q.startsWith('pb:')) k = 'pb'; else return {k:'img', q:light ? '' : (imgs[q.slice(4)] || ''), a:cl.a, p:cl.p}; }
-  if (k === 'auto') k = /[A-Za-z0-9]/.test(q) ? 'text' : 'emoji';
+  if (k === 'auto') k = /[A-Za-z0-9]/.test(q) ? 'text' : String(q).endsWith('❓') ? 'count' : 'emoji';
   if (k === 'audio') return {k, q:'', a:cl.a, p:cl.p};
   return {k, q, a:cl.a, p:cl.p};
 }
