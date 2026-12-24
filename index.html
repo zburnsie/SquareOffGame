@@ -371,6 +371,13 @@ textarea{font-family:var(--body)}
 .pcat.empty{color:var(--muted); font-weight:600; border-style:dashed}
 .pcat:hover{border-color:var(--gold)}
 .catpick{place-items:stretch center; padding:3vh 3vw}
+/* power-ups */
+.cell-pow{position:absolute; left:6px; top:5px; font-family:var(--emoji); font-size:calc(var(--cs) * .16); line-height:1; background:rgba(0,0,0,.45); padding:3px}
+.pow-btn{display:flex; align-items:center; gap:12px; text-align:left}
+.pow-btn small{display:block; font-family:var(--body); font-size:.95rem; font-weight:600; text-transform:none; margin-top:4px}
+.pow-ico, .pow{font-family:var(--emoji); font-style:normal}
+.pow-ico{font-size:1.8rem}
+.callout .sub.streak{color:var(--gold); font-weight:600}
 .cp-card{background:var(--bg2); border:3px solid var(--line); box-shadow:8px 8px 0 #000; width:min(1200px, 100%); max-height:100%; display:flex; flex-direction:column; min-height:0}
 .cp-head{display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:16px 18px; border-bottom:3px solid var(--line)}
 .cp-head h2{flex:1 1 100%; margin:0; font-family:var(--display); font-size:1rem; line-height:1.5; text-transform:uppercase; color:var(--fg)}
@@ -1731,6 +1738,7 @@ function renderSetup(err = ''){
             <div class="field"><label for="passS">Pass costs</label>
               <select id="passS">${[2,3,5].map(s => `<option value="${s}"${s == draft.pass ? ' selected' : ''}>${s} seconds</option>`).join('')}</select></div>
           </div>
+          <label class="check"><input type="checkbox" id="powers"${draft.powers !== false ? ' checked' : ''}> Power-ups for winning duels in a row</label>
           <label class="check"><input type="checkbox" id="seats"${draft.shuffleSeats ? ' checked' : ''}> Random seats on the board</label>
           <div class="field" style="margin-top:12px"><label for="tvSize">Screen size (applies right away; + and - also adjust it)</label>
             <select id="tvSize">${TV_SIZES.map(([k, l]) => `<option value="${k}"${tvZoom() == k ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
@@ -1745,6 +1753,7 @@ function renderSetup(err = ''){
             <li>Each player has a clock. A clue appears and the player on the clock shouts the answer. When they get it right, their clock stops and their opponent's starts.</li>
             <li><b>Pass</b> costs 3 seconds and brings up a new clue.</li>
             <li>Run out of time and you're out. The winner takes all your squares and the category that wasn't played.</li>
+            <li><b>Power-ups:</b> win 2 duels in a row (3 in a row with 10 or more players) and pick one to hold: <b>Time Boost</b> (+5 seconds in one duel) or <b>Category Steal</b> (swap categories with any player).</li>
             <li>Last one standing owns the board.</li>
           </ol>
         </section>
@@ -1802,6 +1811,7 @@ function renderSetup(err = ''){
   const cl = $('#clearP'); if (cl) cl.onclick = () => { draft.rows.forEach(r => r.name = ''); draft.example = false; saveDraft(); renderSetup(); };
   $('#secs').onchange = e => { draft.seconds = +e.target.value; saveDraft(); };
   $('#passS').onchange = e => { draft.pass = +e.target.value; saveDraft(); };
+  $('#powers').onchange = e => { draft.powers = e.target.checked; saveDraft(); };
   $('#seats').onchange = e => { draft.shuffleSeats = e.target.checked; saveDraft(); };
   $('#autoFs').onchange = e => { draft.autoFs = e.target.checked; saveDraft(); };
   $('#tvSize').onchange = e => { setTvZoom(+e.target.value); };
@@ -2032,8 +2042,55 @@ function startGame(){
   const players = rows.map((r, i) => ({id:'p' + i, name:r.name, cat:r.cat, color:COLORS[i % COLORS.length], alive:true}));
   const order = draft.shuffleSeats ? shuffle(players.map(p => p.id)) : players.map(p => p.id);
   S = {phase:'board', players, cells:order, cols:Math.ceil(Math.sqrt(order.length)), used:{}, seconds:draft.seconds, pass:draft.pass,
-       challenger:null, lastWinner:null, msg:'', history:[]};
+       challenger:null, lastWinner:null, msg:'', history:[],
+       powers:draft.powers !== false, streakNeed:rows.length >= 10 ? 3 : 2, streak:null, pending:null, stealer:null};
   saveGame(); requestWake(); render();
+}
+
+/* ================= Power-ups ================= */
+// Win enough duels in a row (S.streakNeed) and the winner picks one power-up to hold in p.pow.
+// S.pending: who still has to pick one. S.stealer: who is choosing a category to steal right now.
+const BOOST_MS = 5000;
+const POWERS = {
+  boost:{icon:'⏱️', name:'Time Boost', info:'+5 seconds in one duel'},
+  steal:{icon:'🔄', name:'Category Steal', info:'Swap categories with any player'},
+};
+const stealHolders = () => S.powers && !S.challenger ? alivePlayers().filter(p => p.pow === 'steal') : [];
+const repaintBoard = () => { saveGame(); paintCallout(); paintBoard(); };
+function countStreak(w){
+  if (!S.powers) return;
+  S.streak = {id:w.id, n:S.streak && S.streak.id === w.id ? S.streak.n + 1 : 1};
+  if (S.streak.n >= S.streakNeed && alivePlayers().length > 1){ S.streak = null; S.pending = w.id; sfx.go(); }
+}
+function streakNote(){
+  const k = S.powers && S.streak, p = k && pl(k.id); if (!p || !p.alive) return '';
+  const left = S.streakNeed - k.n;
+  return `${p.name} is ${left === 1 ? 'one more win' : left + ' wins'} in a row away from a power-up. Challenge again to keep the streak going.`;
+}
+function takePower(k){
+  const p = S.pending && pl(S.pending); if (!p || !POWERS[k]) return;
+  p.pow = k; S.pending = null;
+  S.msg = `<em>${esc(p.name)}</em> now holds a <em>${POWERS[k].name}</em>.`;
+  sfx.ding(); repaintBoard();
+}
+function startSteal(id){
+  if (S.pending || S.challenger || picking || !stealHolders().some(p => p.id === id)) return;
+  S.stealer = id; repaintBoard();
+}
+function cancelSteal(){ S.stealer = null; repaintBoard(); }
+function stealFrom(id){
+  const p = S.stealer && pl(S.stealer), q = pl(id);
+  if (!p || !q || !q.alive || p.id === q.id) return;
+  S.stealer = null; pushHistory();
+  [p.cat, q.cat] = [q.cat, p.cat]; p.pow = null;
+  S.msg = `<em>${esc(p.name)}</em> stole <em>${esc(catName(p.cat))}</em>. ${esc(q.name)} now defends <em>${esc(catName(q.cat))}</em>.`;
+  sfx.ding(); renderBoard(); saveGame();
+}
+function toggleBoost(id){
+  if (!D || D.phase !== 'pick' || !(id === D.a || id === D.b) || !S.powers || pl(id).pow !== 'boost') return;
+  D.boost[id] = !D.boost[id];
+  D.time[id] += D.boost[id] ? BOOST_MS : -BOOST_MS;
+  sfx.blip(); paintDuel(); updateClocks();
 }
 
 /* ================= Board ================= */
@@ -2056,7 +2113,7 @@ function renderBoard(){
     <header class="bar">
       <div class="brand"><span class="logo">Square<b>.</b>Off</span><span class="tag">${alive} of ${S.players.length} players left</span></div>
       <div class="actions">
-        ${S.history.length ? '<button class="btn ghost" id="undo">Undo last duel</button>' : ''}
+        ${S.history.length ? '<button class="btn ghost" id="undo">Undo last move</button>' : ''}
         <button class="btn ghost" id="remoteBtn">Phone remote</button>
         <button class="btn ghost" id="snd">${soundOn ? 'Sound on' : 'Sound off'}</button>
         <button class="btn ghost" id="mus">${music.on ? 'Music on' : 'Music off'}</button>
@@ -2080,6 +2137,21 @@ function renderBoard(){
 function paintCallout(){
   const el = $('#callout'); if (!el) return;
   if (picking){ el.innerHTML = `<div class="msg">Picking a player…</div>`; return; }
+  if (S.pending){
+    const p = pl(S.pending);
+    el.innerHTML = `<div class="msg"><em>${esc(p.name)}</em> won ${S.streakNeed} in a row! Pick a power-up.</div>
+      <div class="row" style="justify-content:center">${Object.entries(POWERS).map(([k, o]) => `<button class="btn gold pow-btn" data-pow="${k}"><span class="pow-ico">${o.icon}</span><span>${o.name}<small>${o.info}</small></span></button>`).join('')}</div>
+      ${p.pow ? `<div class="sub">This replaces the ${POWERS[p.pow].name} they're holding.</div>` : ''}`;
+    el.querySelectorAll('[data-pow]').forEach(b => { b.onclick = () => takePower(b.dataset.pow); });
+    return;
+  }
+  if (S.stealer){
+    el.innerHTML = `<div class="msg"><em>${esc(pl(S.stealer).name)}</em>, whose category do you want?</div>
+      <button class="btn ghost" id="cancelS">Never mind</button>
+      <div class="sub">Tap any player. The two of you swap categories.</div>`;
+    $('#cancelS').onclick = cancelSteal;
+    return;
+  }
   if (S.challenger){
     const c = pl(S.challenger);
     el.innerHTML = `<div class="msg"><em>${esc(c.name)}</em>, pick a neighbor to challenge.</div>
@@ -2093,9 +2165,12 @@ function paintCallout(){
     <div class="row" style="justify-content:center">
       <button class="btn gold big" id="rand">Pick a random player</button>
       ${w && w.alive ? `<button class="btn big" id="again">${esc(w.name)} challenges again</button>` : ''}
+      ${stealHolders().map(p => `<button class="btn big" data-steal="${p.id}">🔄 ${esc(p.name)}: steal a category</button>`).join('')}
     </div>
+    ${streakNote() ? `<div class="sub streak">${esc(streakNote())}</div>` : ''}
     <div class="sub">Or tap any square to choose who challenges next.</div>`;
   $('#rand').onclick = randomPick;
+  el.querySelectorAll('[data-steal]').forEach(b => { b.onclick = () => startSteal(b.dataset.steal); });
   const a = $('#again'); if (a) a.onclick = () => { S.challenger = w.id; saveGame(); paintCallout(); paintBoard(); };
 }
 
@@ -2103,7 +2178,8 @@ function paintBoard(){
   const b = $('#board'); if (!b) return;
   const cols = S.cols, n = S.cells.length, home = {}, counts = {};
   S.cells.forEach((o, i) => { if (!(o in home)) home[o] = i; counts[o] = (counts[o] || 0) + 1; });
-  const targets = S.challenger ? neighbors(S.challenger) : null;
+  const chooser = S.challenger || S.stealer;
+  const targets = S.challenger ? neighbors(S.challenger) : S.stealer ? new Set(alivePlayers().map(p => p.id).filter(id => id !== S.stealer)) : null;
   b.style.gridTemplateColumns = `repeat(${cols}, var(--cs))`;
   b.innerHTML = S.cells.map((o, i) => {
     const p = pl(o), c = i % cols, same = j => j >= 0 && j < n && S.cells[j] === o;
@@ -2111,8 +2187,8 @@ function paintBoard(){
     const bc = x => x ? p.color : 'var(--bg)';
     let cls = 'cell';
     if (flashId) cls += o === flashId ? ' flash' : ' dim';
-    else if (S.challenger){ if (o === S.challenger) cls += ' chal'; else if (targets.has(o)) cls += ' target'; else cls += ' dim'; }
-    const label = home[o] === i ? `<div class="cell-name">${esc(p.name)}</div><div class="cell-cat">${esc(catName(p.cat))}</div>${counts[o] > 1 ? `<span class="cell-n">${counts[o]}</span>` : ''}` : '';
+    else if (chooser){ if (o === chooser) cls += ' chal'; else if (targets.has(o)) cls += ' target'; else cls += ' dim'; }
+    const label = home[o] === i ? `<div class="cell-name">${esc(p.name)}</div><div class="cell-cat">${esc(catName(p.cat))}</div>${counts[o] > 1 ? `<span class="cell-n">${counts[o]}</span>` : ''}${S.powers && p.pow ? `<span class="cell-pow">${POWERS[p.pow].icon}</span>` : ''}` : '';
     return `<div class="${cls}" data-o="${o}" style="background:${p.color};border-color:${bc(bt)} ${bc(br)} ${bc(bb)} ${bc(bl)}" title="${esc(p.name)} · ${esc(catName(p.cat))}">${label}</div>`;
   }).join('');
 }
@@ -2129,13 +2205,16 @@ window.addEventListener('resize', sizeBoard);
 function onCellClick(e){
   const cell = e.target.closest('.cell'); if (!cell || picking) return;
   const o = cell.dataset.o;
+  if (S.pending) return;
+  if (S.stealer) return stealFrom(o);
   if (!S.challenger){ S.challenger = o; saveGame(); paintCallout(); paintBoard(); return; }
   if (o === S.challenger) return;
   if (neighbors(S.challenger).has(o)) startDuel(S.challenger, o);
 }
 
 function randomPick(){
-  if (picking) return;
+  if (picking || S.pending) return;
+  S.streak = null; S.stealer = null;
   const alive = shuffle(alivePlayers());
   picking = true; paintCallout();
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2156,7 +2235,7 @@ function pushHistory(){
 function undo(){
   if (!S.history.length) return;
   const h = S.history.slice(0, -1), prev = JSON.parse(S.history[S.history.length - 1]);
-  S = {...prev, history:h, phase:'board', challenger:null, msg:'Last duel undone.'};
+  S = {...prev, history:h, phase:'board', challenger:null, stealer:null, msg:'Last move undone.'};
   saveGame(); render();
 }
 
@@ -2239,7 +2318,8 @@ function drawClue(catId){
 
 function startDuel(aId, bId){
   const ms = S.seconds * 1000;
-  D = {a:aId, b:bId, cat:pl(bId).cat, chalCat:pl(aId).cat, time:{[aId]:ms, [bId]:ms}, max:ms,
+  if (S.streak && S.streak.id !== aId) S.streak = null; // the streak only counts while its owner keeps challenging
+  D = {boost:{}, a:aId, b:bId, cat:pl(bId).cat, chalCat:pl(aId).cat, time:{[aId]:ms, [bId]:ms}, max:ms,
        active:null, phase:'pick', clue:null, passUntil:0, last:'', showAns:false, beeped:{}};
   S.phase = 'duel'; S.challenger = null;
   render();
@@ -2288,7 +2368,7 @@ function updateClocks(){
     if (!el) return;
     el.textContent = fmt(t);
     el.classList.toggle('low', t < 5000 && D.active === id && (D.phase === 'run' || D.phase === 'pass'));
-    bar.style.width = (100 * Math.max(0, t) / D.max) + '%';
+    bar.style.width = Math.min(100, 100 * Math.max(0, t) / D.max) + '%';
   });
 }
 
@@ -2345,9 +2425,11 @@ function paintOverlay(){
     ov.innerHTML = `<span class="eyebrow">${esc(a.name)} vs ${esc(b.name)} · ${esc(catName(D.cat))}</span>
       <h2>Who goes first?</h2>
       <div class="row" style="justify-content:center">${whoBtn(a, 'firstA')}${whoBtn(b, 'firstB')}</div>
+      ${S.powers ? [a, b].filter(p => p.pow === 'boost').map(p => `<button class="btn${D.boost[p.id] ? ' gold' : ''}" data-boost="${p.id}">⏱️ ${D.boost[p.id] ? `${esc(p.name)} is using +5 seconds` : `${esc(p.name)}: use Time Boost (+5s)`}</button>`).join('') : ''}
       <button class="btn ghost" id="cancelD">Cancel duel</button>`;
     $('#firstA').onclick = () => countdown(D.a);
     $('#firstB').onclick = () => countdown(D.b);
+    ov.querySelectorAll('[data-boost]').forEach(x => { x.onclick = () => toggleBoost(x.dataset.boost); });
     $('#cancelD').onclick = cancelDuel;
   } else if (D.phase === 'count'){
     ov.hidden = false;
@@ -2426,12 +2508,14 @@ function finishDuel(){
   const w = pl(D.winner), l = pl(D.winner === D.a ? D.b : D.a), wasChallenger = D.winner === D.a;
   pushHistory();
   S.cells = S.cells.map(o => o === l.id ? w.id : o);
-  l.alive = false;
+  l.alive = false; l.pow = null;
+  if (D.boost && D.boost[w.id]) w.pow = null; // boost used up
   w.cat = D.chalCat; // the category that wasn't played stays in the game
   S.lastWinner = w.id;
   S.msg = wasChallenger
     ? `<em>${esc(w.name)}</em> knocked out ${esc(l.name)} and still defends <em>${esc(catName(w.cat))}</em>.`
     : `<em>${esc(w.name)}</em> held off ${esc(l.name)} and now defends <em>${esc(catName(w.cat))}</em>.`;
+  countStreak(w);
   D = null;
   S.phase = alivePlayers().length === 1 ? 'champ' : 'board';
   saveGame(); render();
@@ -2483,7 +2567,7 @@ function renderChamp(){
       <div class="row" style="justify-content:center;margin-top:10px">
         <button class="btn gold big" id="again">Play again, same players</button>
         <button class="btn" id="change">Change players</button>
-        ${S.history.length ? '<button class="btn ghost" id="undo">Undo last duel</button>' : ''}
+        ${S.history.length ? '<button class="btn ghost" id="undo">Undo last move</button>' : ''}
       </div>
     </div>
   </div>`;
@@ -2530,7 +2614,7 @@ function clueForRemote(cl = D && D.clue, light = false){
 function viewModel(){
   if (!S) return {phase:'setup'};
   if (S.phase === 'duel' && D){
-    const P = id => { const p = pl(id); return {id, name:p.name, color:p.color, t:D.time[id]}; };
+    const P = id => { const p = pl(id); return {id, name:p.name, color:p.color, t:D.time[id], pow:S.powers ? p.pow || null : null, boost:!!(D.boost && D.boost[id])}; };
     const live = D.phase === 'run' || D.phase === 'pass';
     return {phase:'duel', duel:{cat:catName(D.cat), catId:D.cat, a:P(D.a), b:P(D.b), active:D.active, dphase:D.phase, cd:D.cd, seq:D.seq || 0,
       clue: live ? clueForRemote() : null, next: live ? clueForRemote(D.next, true) : null, last:D.last || '', lastPass:!!D.lastPass, winner:D.winner || null, pass:S.pass}};
@@ -2540,9 +2624,9 @@ function viewModel(){
   const counts = {}; S.cells.forEach(o => { counts[o] = (counts[o] || 0) + 1; });
   const lw = S.lastWinner && pl(S.lastWinner);
   return {phase:'board', board:{
-    players: alivePlayers().map(p => ({id:p.id, name:p.name, color:p.color, cat:catName(p.cat), catId:p.cat, n:counts[p.id] || 0})),
+    players: alivePlayers().map(p => ({id:p.id, name:p.name, color:p.color, cat:catName(p.cat), catId:p.cat, n:counts[p.id] || 0, pow:S.powers ? p.pow || null : null})),
     challenger:S.challenger, targets: S.challenger ? [...neighbors(S.challenger)] : [], lastWinner: lw && lw.alive ? lw.id : null,
-    msg:stripTags(S.msg), picking, flash:flashId, canUndo:S.history.length > 0}};
+    msg:stripTags(S.msg), pending:S.pending || null, stealer:S.stealer || null, streakNeed:S.streakNeed, streak:streakNote(), picking, flash:flashId, canUndo:S.history.length > 0}};
 }
 // Every message to the phones is numbered, so a phone can drop an older copy that arrives late on the
 // slower of the two routes. BOOT changes when the TV page reloads, which restarts the numbering.
@@ -2578,6 +2662,7 @@ function handleCmd(m){
     else if (c === 'pause') togglePause();
     else if (c === 'replay') replayClip();
     else if (c === 'first' && D.phase === 'pick' && (m.arg === D.a || m.arg === D.b)) countdown(m.arg);
+    else if (c === 'boost') toggleBoost(m.arg);
     else if (c === 'win' && D.phase === 'paused' && (m.arg === D.a || m.arg === D.b)) endDuel(m.arg);
     else if (c === 'cancelDuel' && (D.phase === 'pick' || D.phase === 'paused')) cancelDuel();
     else if (c === 'back' && D.phase === 'done') finishDuel();
@@ -2588,6 +2673,9 @@ function handleCmd(m){
   if (!document.querySelector('#board')) render();
   if (c === 'undo') return undo();
   if (picking) return;
+  if (S.pending){ if (c === 'power') takePower(m.arg); return; }
+  if (S.stealer){ if (c === 'stealFrom') stealFrom(m.arg); else if (c === 'stealCancel') cancelSteal(); return; }
+  if (c === 'steal') return startSteal(m.arg);
   if (c === 'random') randomPick();
   else if (c === 'again' && S.lastWinner && pl(S.lastWinner) && pl(S.lastWinner).alive){ S.challenger = S.lastWinner; saveGame(); paintCallout(); paintBoard(); }
   else if (c === 'chal' && pl(m.arg) && pl(m.arg).alive){ S.challenger = m.arg; saveGame(); paintCallout(); paintBoard(); }
@@ -2906,7 +2994,7 @@ function bootRemote(code){
     if (c.k === 'state'){ const st = SHAPES.states[c.q]; return st ? `<svg viewBox="${st.vb}" aria-hidden="true"><path d="${st.d}" fill-rule="evenodd"/></svg>` : `<div class="r-txt">${esc(c.q)}</div>`; }
     return `<div class="r-txt ${c.k}">${esc(c.q)}</div>`;
   }
-  const chip = (p, cmd, extra = '') => `<button class="r-chip${extra}" data-cmd="${cmd}" data-arg="${p.id}" style="background:${p.color}">${esc(p.name)}<small>${esc(p.cat)} · ${p.n} square${p.n === 1 ? '' : 's'}</small></button>`;
+  const chip = (p, cmd, extra = '') => `<button class="r-chip${extra}" data-cmd="${cmd}" data-arg="${p.id}" style="background:${p.color}"><span>${esc(p.name)}${p.pow ? ` <i class="pow">${POWERS[p.pow].icon}</i>` : ''}</span><small>${esc(p.cat)} · ${p.n} square${p.n === 1 ? '' : 's'}</small></button>`;
   function draw(){
     const main = $('#rMain'); if (!vm || !main) return;
     if (vm.phase === 'setup'){ main.innerHTML = '<div class="r-msg" style="margin:auto">The game is being set up on the TV.</div>'; return; }
@@ -2914,7 +3002,7 @@ function bootRemote(code){
       main.innerHTML = `<div class="r-label" style="margin-top:auto">Champion</div>
         <div class="r-msg" style="font-size:2.2rem;font-family:var(--display);color:${vm.winner ? vm.winner.color : 'var(--gold)'};filter:brightness(1.35)">${esc(vm.winner ? vm.winner.name : '')}</div>
         <button class="r-btn gold" data-cmd="newGame" style="margin-top:auto">Play again, same players</button>
-        ${vm.canUndo ? '<button class="r-btn" data-cmd="undo">Undo last duel</button>' : ''}`;
+        ${vm.canUndo ? '<button class="r-btn" data-cmd="undo">Undo last move</button>' : ''}`;
       return;
     }
     if (vm.phase === 'board'){
@@ -2923,6 +3011,16 @@ function bootRemote(code){
       if (b.picking){
         const f = byId(b.flash);
         h = `<div class="r-msg" style="margin-top:20px">Picking a player…</div>${f ? `<div class="r-chips">${chip(f, '', ' flash')}</div>` : ''}`;
+      } else if (b.pending && byId(b.pending)){
+        const p = byId(b.pending);
+        h = `<div class="r-msg" style="margin-top:20px"><em>${esc(p.name)}</em> won ${b.streakNeed} in a row! Pick a power-up.</div>
+          ${Object.entries(POWERS).map(([k, o]) => `<button class="r-btn gold" data-cmd="power" data-arg="${k}"><i class="pow">${o.icon}</i> ${o.name}</button><div class="r-sub">${o.info}</div>`).join('')}
+          ${p.pow ? `<div class="r-sub">This replaces the ${POWERS[p.pow].name} they're holding.</div>` : ''}
+          ${b.canUndo ? '<button class="r-btn" data-cmd="undo" style="margin-top:auto">Undo last move</button>' : ''}`;
+      } else if (b.stealer && byId(b.stealer)){
+        h = `<div class="r-msg"><em>${esc(byId(b.stealer).name)}</em>, whose category do you want?</div>
+          <div class="r-chips">${b.players.filter(p => p.id !== b.stealer).map(p => chip(p, 'stealFrom')).join('')}</div>
+          <button class="r-btn" data-cmd="stealCancel">Never mind</button>`;
       } else if (b.challenger && byId(b.challenger)){
         const c = byId(b.challenger);
         h = `<div class="r-msg"><em>${esc(c.name)}</em> is challenging. Who do they take on?</div>
@@ -2933,9 +3031,11 @@ function bootRemote(code){
         h = `${b.msg ? `<div class="r-msg">${esc(b.msg)}</div>` : ''}
           <button class="r-btn gold" data-cmd="random">Pick a random player</button>
           ${w ? `<button class="r-btn" data-cmd="again">${esc(w.name)} challenges again</button>` : ''}
+          ${b.streak ? `<div class="r-sub">${esc(b.streak)}</div>` : ''}
+          ${b.players.filter(p => p.pow === 'steal').map(p => `<button class="r-btn" data-cmd="steal" data-arg="${p.id}"><i class="pow">🔄</i> ${esc(p.name)}: steal a category</button>`).join('')}
           <div class="r-label">Or choose the challenger · ${b.players.length} left</div>
           <div class="r-chips">${b.players.map(p => chip(p, 'chal')).join('')}</div>
-          ${b.canUndo ? '<button class="r-btn" data-cmd="undo">Undo last duel</button>' : ''}`;
+          ${b.canUndo ? '<button class="r-btn" data-cmd="undo">Undo last move</button>' : ''}`;
       }
       main.innerHTML = h; return;
     }
@@ -2944,7 +3044,7 @@ function bootRemote(code){
     const head = `<div class="r-label">${esc(d.cat)}</div><div class="r-players">${pc(A, 'A')}${pc(B, 'B')}</div>`;
     const who = p => `<button class="r-btn who" data-cmd="first" data-arg="${p.id}" style="background:${p.color}">${esc(p.name)}</button>`;
     if (d.dphase === 'pick'){
-      main.innerHTML = `${head}<div class="r-msg" style="margin-top:12px">Who goes first?</div>${who(A)}${who(B)}<button class="r-btn" data-cmd="cancelDuel" style="margin-top:auto">Cancel duel</button>`;
+      main.innerHTML = `${head}<div class="r-msg" style="margin-top:12px">Who goes first?</div>${who(A)}${who(B)}${[A, B].filter(p => p.pow === 'boost').map(p => `<button class="r-btn${p.boost ? ' gold' : ''}" data-cmd="boost" data-arg="${p.id}"><i class="pow">⏱️</i> ${p.boost ? `${esc(p.name)} is using +5s` : `${esc(p.name)}: use Time Boost`}</button>`).join('')}<button class="r-btn" data-cmd="cancelDuel" style="margin-top:auto">Cancel duel</button>`;
     } else if (d.dphase === 'count'){
       main.innerHTML = `${head}<div class="r-cd" style="margin:auto">${d.cd || ''}</div>`;
     } else if (d.dphase === 'paused'){
