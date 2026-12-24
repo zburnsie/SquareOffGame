@@ -390,6 +390,16 @@ textarea{font-family:var(--body)}
 .cp-tile{display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:4px; min-height:74px; padding:10px 12px 10px 16px; text-align:left; background:var(--panel); color:var(--fg); border:2px solid var(--line); border-left:8px solid var(--c); border-radius:6px; cursor:pointer; font:inherit}
 .cp-tile:hover:not([disabled]), .cp-tile:focus-visible{border-color:var(--gold); border-left-color:var(--c); background:color-mix(in srgb, var(--c) 22%, var(--panel)); transform:translate(-2px,-2px); box-shadow:4px 4px 0 #000}
 .cp-tile.on{border-color:var(--gold); border-left-color:var(--gold); background:color-mix(in srgb, var(--gold) 16%, var(--panel))}
+.cp-tile{justify-content:flex-start}
+.cp-ex{display:grid; place-items:center; align-self:stretch; height:112px; margin:-10px -12px 6px -16px; background:#04142a; overflow:hidden; flex:none}
+.cp-ex img{width:100%; height:100%; object-fit:cover; display:block}
+.cp-ex svg{width:100%; height:100%}
+.cp-ex svg path{fill:#2b2a63; stroke:#04142a; stroke-width:1; vector-effect:non-scaling-stroke}
+.cp-ex svg path.hit, .cp-ex svg.ex-state path{fill:var(--gold)}
+.cp-ex svg.ex-state{padding:12px; box-sizing:border-box}
+.ex-text{padding:8px 14px; font-weight:700; font-size:1rem; line-height:1.25; text-align:center; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden}
+.ex-emoji{font-family:var(--emoji); font-size:3.2rem; line-height:1.1}
+.ex-many{font-family:var(--emoji); font-size:1.3rem; line-height:1.35; padding:6px 14px; text-align:center; overflow:hidden; max-height:100%; box-sizing:border-box}
 .cp-tile[disabled]{opacity:.4; cursor:not-allowed}
 .cp-tile[hidden], .cp-group[hidden]{display:none}
 .cp-name{font-weight:800; font-size:1.1rem; line-height:1.2}
@@ -1651,6 +1661,22 @@ function catGroups(){
   return [['Photo categories', PHOTO_CATS], ['Your categories', custom], ['Party categories', PARTY],
           ['More categories', BUILTIN.filter(c => !PARTY.includes(c))]].filter(g => g[1].length);
 }
+// Each tile in the category picker shows one example of what you'd be guessing: a photo, a map, or a sample clue.
+let THUMBS = null;
+const thumbsReady = /[?&]remote=/.test(location.search) ? Promise.resolve() : fetch('photos/thumbs.json').then(r => r.json()).then(t => { THUMBS = t; }).catch(() => { THUMBS = {}; });
+function exampleHTML(c){
+  const first = (c.items || [])[0], pic = u => `<img src="${u}" alt="">`;
+  if (c.style === 'audio') return '<span class="ex-emoji">🔊</span>';
+  if (c.style === 'photo'){
+    const q = first ? String(first[0]) : '', u = (THUMBS && THUMBS[c.id]) || (q.startsWith('img:') ? imgs[q.slice(4)] : null);
+    return u ? pic(u) : THUMBS ? '<span class="ex-emoji">📷</span>' : '';
+  }
+  if (c.style === 'world' && first){ const svg = worldSVG((c.items.find(x => /^(US:)?(Texas|Italy)$/.test(x[0])) || first)[0]); if (svg) return svg; return '<span class="ex-emoji">🗺️</span>'; }
+  if (c.style === 'state' && first){ const st = (SHAPES[c.shapes || 'states'] || {})[c.shapes ? first[0] : 'Texas'] ; return st ? `<svg class="ex-state" viewBox="${st.vb}" aria-hidden="true"><path d="${st.d}" fill-rule="evenodd"/></svg>` : '<span class="ex-emoji">🗺️</span>'; }
+  const cl = c.gen ? c.gen() : first ? {q:first[0], p:c.prompt} : null; if (!cl) return '';
+  const q = String(cl.q), words = /[A-Za-z0-9]/.test(q);
+  return `<span class="${words ? 'ex-text' : [...q].length > 6 ? 'ex-many' : 'ex-emoji'}">${esc(q)}</span>`;
+}
 function openCatPicker(i){
   const row = draft.rows[i]; if (!row) return;
   const owner = {}; draft.rows.forEach((r, j) => { if (j !== i && r.cat) owner[r.cat] = r.name.trim() || `Player ${j + 1}`; });
@@ -1660,6 +1686,7 @@ function openCatPicker(i){
   const tile = (c, k) => {
     const n = (c.items || []).length, t = owner[c.id], on = c.id === row.cat;
     return `<button type="button" class="cp-tile${on ? ' on' : ''}" data-cat="${esc(c.id)}" data-name="${esc(c.name.toLowerCase())}" style="--c:${COLORS[k % COLORS.length]}"${t ? ' disabled' : ''}>
+      <span class="cp-ex" data-ex="${esc(c.id)}">${exampleHTML(c)}</span>
       <span class="cp-name">${esc(c.name)}</span>
       <span class="cp-sub">${t ? `Taken by ${esc(t)}` : on ? 'Current pick' : c.style === 'photo' ? `${n} photos` : c.style === 'audio' ? `${n} clips` : n ? `${n} clues` : ''}</span></button>`;
   };
@@ -1695,6 +1722,7 @@ function openCatPicker(i){
   });
   find.addEventListener('keydown', e => { if (e.key === 'Enter'){ const t = m.querySelector('.cp-tile:not([hidden]):not([disabled])'); if (t){ e.preventDefault(); t.click(); } } });
   app.appendChild(m);
+  if (!THUMBS) thumbsReady.then(() => m.querySelectorAll('[data-ex]').forEach(x => { if (!x.innerHTML.trim()) x.innerHTML = exampleHTML(cat(x.dataset.ex)); }));
   (m.querySelector('.cp-tile.on') || m.querySelector('.cp-tile:not([disabled])') || find).scrollIntoView({block:'nearest'});
   find.focus();
 }
