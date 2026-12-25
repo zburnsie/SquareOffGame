@@ -17,7 +17,7 @@ PICKS = {  # category id: the answer whose photo is the example
  'ph-bluey':'Bluey','ph-argentina':'Diego Marad','ph-mario-characters':'Yoshi','ph-office-supplies':'Stapler','ph-villains':'Darth Maul',
  'ph-album-covers':'The Velvet','ph-candy-and-snacks':'Gummy bears','ph-sitcom-characters':'Dwight','ph-skylines':'New York',
  'ph-holidays':'Hanukkah','ph-outer-space':'Saturn','ph-sports-equipment':'Tennis racket','ph-disneyland':'Sleeping Beauty',
- 'ph-school-supplies':'Pencils','ph-christmas-decorations':'Gingerbread',
+ 'ph-school-supplies':'Pencils','ph-christmas-decorations':'Gingerbread','ph-famous-wars':'Revolutionary War (Washington',
 }
 EXTRA = {'candy': ('ph-candy-and-snacks', 'Skittles')}  # categories that borrow another one's photos
 W, H = 340, 190
